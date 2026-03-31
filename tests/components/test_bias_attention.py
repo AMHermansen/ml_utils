@@ -12,17 +12,38 @@ DEVICE = "cuda" if CUDA_AVAILABLE else "cpu"
 MASK_SHAPES_KEYS = ["full", "bcast_head", "bcast_batch", "bcast_both", "2d"]
 
 
+def _assert_close_metrics(
+    x, y, l1_tol=5e-2, rms_tol=5e-2, rel_rms_tol=5e-2, cos_tol=1e-3
+):
+    x = x.detach().float().reshape(-1)
+    y = y.detach().float().reshape(-1)
+
+    diff = x - y
+    l1 = diff.abs().mean()
+    rms = (diff.pow(2).mean()).sqrt()
+    denom = (x.pow(2).mean()).sqrt() + 1e-8
+    rel_rms = rms / denom
+    cos_sim = th.dot(x, y) / (x.norm() * y.norm() + 1e-8)
+    if x.norm() < 1e-6 or y.norm() < 1e-6:
+        cos_sim = 1  # avoid instability around 0
+
+    assert l1 < l1_tol, f"L1 too large: {l1}"
+    assert rms < rms_tol, f"RMS too large: {rms}"
+    assert rel_rms < rel_rms_tol, f"Rel RMS too large: {rel_rms}"
+    assert cos_sim > (1 - cos_tol), f"Cosine similarity too low: {cos_sim}"
+
+
 def _ref_attention(q, k, v, bias=None, mask=None, sm_scale=None):
     if sm_scale is None:
         sm_scale = 1.0 / math.sqrt(q.shape[-1])
-    scores = th.einsum("bhid,bhjd->bhij", q.float(), k.float()) * sm_scale
+    scores = th.einsum("bihd,bjhd->bhij", q.float(), k.float()) * sm_scale
     if bias is not None:
         scores = scores + bias.float()
     if mask is not None:
         scores = scores.masked_fill(~mask.bool(), float("-inf"))
     # Rows that are fully masked produce nan from softmax; map them to 0.
     attn = th.softmax(scores, dim=-1).nan_to_num(0.0)
-    return th.einsum("bhij,bhjd->bhid", attn, v.float()).to(q.dtype)
+    return th.einsum("bhij,bjhd->bihd", attn, v.float()).to(q.dtype)
 
 
 def _generate_sample(
@@ -45,8 +66,8 @@ def _generate_sample(
     }
     q = th.randn(
         batch_size,
-        num_heads,
         length_q,
+        num_heads,
         dimension,
         dtype=dtype,
         requires_grad=True,
@@ -54,8 +75,8 @@ def _generate_sample(
     )
     k = th.randn(
         batch_size,
-        num_heads,
         length_k,
+        num_heads,
         dimension,
         dtype=dtype,
         requires_grad=True,
@@ -63,8 +84,8 @@ def _generate_sample(
     )
     v = th.randn(
         batch_size,
-        num_heads,
         length_k,
+        num_heads,
         dimension,
         dtype=dtype,
         requires_grad=True,
@@ -149,15 +170,15 @@ def test_bias_flash_attention(
     out_ref = _ref_attention(q, k, v, bias, mask)
 
     # Test correct forward
-    th.testing.assert_close(out_flash, out_ref, atol=1e-2, rtol=1.0)
+    _assert_close_metrics(out_flash, out_ref)
 
     # Test correct backward
     out_flash.sum().backward()
     out_ref.sum().backward()
 
-    th.testing.assert_close(q2.grad, q.grad, atol=1e-2, rtol=1.0)
-    th.testing.assert_close(k2.grad, k.grad, atol=1e-2, rtol=1.0)
-    th.testing.assert_close(v2.grad, v.grad, atol=1e-2, rtol=1.0)
+    _assert_close_metrics(q2.grad, q.grad)
+    _assert_close_metrics(k2.grad, k.grad)
+    _assert_close_metrics(v2.grad, v.grad)
 
     if bias is not None:
-        th.testing.assert_close(bias2.grad, bias.grad, atol=1e-2, rtol=1.0)
+        _assert_close_metrics(bias2.grad, bias.grad)
