@@ -18,7 +18,7 @@ References:
 
 import math
 
-import torch
+import torch as th
 import triton
 import triton.language as tl
 from torch.autograd.function import once_differentiable
@@ -54,8 +54,8 @@ def _prune_configs(configs, named_args, **kwargs):
         shmem ≈ BM·D·2 + num_stages·2·BN·D·2   (fp16, ×2 bytes)
     """
     BLOCK_D = kwargs["BLOCK_D"]
-    max_shmem = torch.cuda.get_device_properties(
-        torch.cuda.current_device()
+    max_shmem = th.cuda.get_device_properties(
+        th.cuda.current_device()
     ).shared_memory_per_block
 
     def _est(cfg):
@@ -504,9 +504,9 @@ def _next_power_of_2(x: int) -> int:
 
 
 def _prepare_mask(
-    mask: torch.Tensor, batch: int, heads: int, seq_q: int, seq_k: int
-) -> torch.Tensor:
-    if mask.dtype != torch.bool:
+    mask: th.Tensor, batch: int, heads: int, seq_q: int, seq_k: int
+) -> th.Tensor:
+    if mask.dtype != th.bool:
         raise TypeError(f"mask must be bool, got {mask.dtype}")
     if mask.dim() == 3:  # (B, Lq, Lk)
         mask = mask.unsqueeze(1)
@@ -525,18 +525,18 @@ def _prepare_mask(
 
 
 def _fuse_mask_into_bias(
-    bias: torch.Tensor | None,
-    mask: torch.Tensor,
+    bias: th.Tensor | None,
+    mask: th.Tensor,
     batch: int,
     heads: int,
     seq_q: int,
     seq_k: int,
-    dtype: torch.dtype,
-    device: torch.device,
-) -> torch.Tensor:
+    dtype: th.dtype,
+    device: th.device,
+) -> th.Tensor:
     mask_prepared = _prepare_mask(mask, batch, heads, seq_q, seq_k)
     if bias is None:
-        fused = torch.zeros(
+        fused = th.zeros(
             batch, 1, seq_q, seq_k, dtype=dtype, device=device
         ).masked_fill(~mask_prepared, float("-inf"))
     else:
@@ -559,10 +559,10 @@ def _get_bias_strides(bias):
 
 # Forward python functional
 def flash_attn_forward(
-    q: torch.Tensor,
-    k: torch.Tensor,
-    v: torch.Tensor,
-    bias: torch.Tensor | None,
+    q: th.Tensor,
+    k: th.Tensor,
+    v: th.Tensor,
+    bias: th.Tensor | None,
     sm_scale: float | None,
 ):
     b, sq, h, d = q.shape
@@ -577,8 +577,8 @@ def flash_attn_forward(
     if d != BLOCK_D:
         raise ValueError(f"head dim must be a power of 2, got {d}")
 
-    out = torch.empty_like(q)
-    lse = torch.empty((b * h, sq), dtype=torch.float32, device=q.device)
+    out = th.empty_like(q)
+    lse = th.empty((b * h, sq), dtype=th.float32, device=q.device)
 
     sb, sbh, sbm, sbn = _get_bias_strides(bias)
 
@@ -623,13 +623,13 @@ def flash_attn_forward(
 
 # Backward python function
 def flash_attn_backward(
-    dout: torch.Tensor,
-    q: torch.Tensor,
-    k: torch.Tensor,
-    v: torch.Tensor,
-    out: torch.Tensor,
-    lse: torch.Tensor,
-    bias: torch.Tensor | None,
+    dout: th.Tensor,
+    q: th.Tensor,
+    k: th.Tensor,
+    v: th.Tensor,
+    out: th.Tensor,
+    lse: th.Tensor,
+    bias: th.Tensor | None,
     sm_scale: float | None,
 ):
     b, sq, h, d = q.shape
@@ -642,11 +642,11 @@ def flash_attn_backward(
     if d != BLOCK_D:
         raise ValueError(f"head dim must be a power of 2, got {d}")
 
-    dq = torch.empty_like(q)
-    dk = torch.empty_like(k)
-    dv = torch.empty_like(v)
+    dq = th.empty_like(q)
+    dk = th.empty_like(k)
+    dv = th.empty_like(v)
     dbias = (
-        torch.zeros(bias.shape, dtype=torch.float32, device=bias.device)
+        th.zeros(bias.shape, dtype=th.float32, device=bias.device)
         if bias is not None
         else None
     )
@@ -664,13 +664,11 @@ def flash_attn_backward(
     sb, sbh, sbm, sbn = _get_bias_strides(bias)
     sdb, sdbh, sdbm, sdbn = _get_bias_strides(dbias)
     _dbias_arg = (
-        dbias
-        if dbias is not None
-        else torch.empty(1, dtype=torch.float32, device=dq.device)
+        dbias if dbias is not None else th.empty(1, dtype=th.float32, device=dq.device)
     )  # dummy arg to avoid None in kernel launch
 
     BM_PRE = 64
-    delta = torch.empty_like(lse)
+    delta = th.empty_like(lse)
     pre_grid = (triton.cdiv(sq, BM_PRE), b * h)
     _attn_bwd_preprocess[pre_grid](
         out,
@@ -787,7 +785,7 @@ def flash_attn_backward(
 
 
 # Pytorch API
-class FlashAttentionFunc(torch.autograd.Function):
+class FlashAttentionFunc(th.autograd.Function):
     @staticmethod
     def forward(ctx, q, k, v, bias, mask, sm_scale):
         b, sq, h, d = q.shape
@@ -839,14 +837,15 @@ class FlashAttentionFunc(torch.autograd.Function):
         return dq, dk, dv, dbias if ctx.had_bias else None, None, None
 
 
+# Python API
 def bias_flash_attention(
-    q: torch.Tensor,
-    k: torch.Tensor,
-    v: torch.Tensor,
-    bias: torch.Tensor | None = None,
-    mask: torch.Tensor | None = None,
+    q: th.Tensor,
+    k: th.Tensor,
+    v: th.Tensor,
+    bias: th.Tensor | None = None,
+    mask: th.Tensor | None = None,
     sm_scale: float | None = None,
-) -> torch.Tensor:
+) -> th.Tensor:
     """Flash attention with an optional per-head additive bias and/or mask.
 
     Args:
@@ -866,3 +865,44 @@ def bias_flash_attention(
     if sm_scale is None:
         sm_scale = 1.0 / math.sqrt(q.shape[-1])
     return FlashAttentionFunc.apply(q, k, v, bias, mask, sm_scale)
+
+
+def math_bias_attention(
+    q: th.Tensor,
+    k: th.Tensor,
+    v: th.Tensor,
+    bias: th.Tensor | None = None,
+    mask: th.Tensor | None = None,
+    sm_scale: float | None = None,
+) -> th.Tensor:
+    """Attention with an optional per-head additive bias and/or mask.
+
+    Mathematically equivalent implementation to the triton implementation.
+
+    Args:
+        q: Query (B, N, H, D).  D must be a power of 2, ≥ 16.
+        k: Key (B, Nk, H, D).
+        v: Value  (B, Nk, H, D).
+        bias: Additive attention bias (B, H, N, Nk).  Differentiable.
+        mask: Boolean mask broadcastable to (B, H, N, Nk). True = attend, False = ignore.
+            Internally fused into `bias` before the kernel launches:
+            masked positions receive −inf so their softmax weight is 0.
+            No gradient flows through masked positions.
+        sm_scale: Pre-softmax scale; defaults to 1/sqrt(D).
+
+    Returns:
+        Output tensor of shape (B, N, H, D).
+    """
+    if sm_scale is None:
+        sm_scale = 1.0 / math.sqrt(q.shape[-1])
+    scores = th.einsum("bihd,bjhd->bhij", q.float(), k.float()) * sm_scale
+
+    if bias is not None:
+        scores = scores + bias.float()
+
+    if mask is not None:
+        scores = scores.masked_fill(~mask.bool(), float("-inf"))
+
+    # Rows that are fully masked produce nan from softmax; map them to 0.
+    attn = th.softmax(scores, dim=-1).nan_to_num(0.0)
+    return th.einsum("bhij,bjhd->bihd", attn, v.float()).to(q.dtype)

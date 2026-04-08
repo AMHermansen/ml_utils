@@ -1,11 +1,12 @@
-import math
-
 import pytest
 import torch as th
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from ml_utils.components.attention._backends import bias_flash_attention
+from ml_utils.components.attention._backends import (
+    math_bias_attention as _ref_attention,
+)
 
 CUDA_AVAILABLE = th.cuda.is_available()
 DEVICE = "cuda" if CUDA_AVAILABLE else "cpu"
@@ -33,22 +34,6 @@ def _assert_close_metrics(
     assert rms < rms_tol, f"RMS too large: {rms}"
     assert rel_rms < rel_rms_tol, f"Rel RMS too large: {rel_rms}"
     assert cos_sim > (1 - cos_tol), f"Cosine similarity too low: {cos_sim}"
-
-
-def _ref_attention(q, k, v, bias=None, mask=None, sm_scale=None):
-    if sm_scale is None:
-        sm_scale = 1.0 / math.sqrt(q.shape[-1])
-    scores = th.einsum("bihd,bjhd->bhij", q.float(), k.float()) * sm_scale
-
-    if bias is not None:
-        scores = scores + bias.float()
-
-    if mask is not None:
-        scores = scores.masked_fill(~mask.bool(), float("-inf"))
-
-    # Rows that are fully masked produce nan from softmax; map them to 0.
-    attn = th.softmax(scores, dim=-1).nan_to_num(0.0)
-    return th.einsum("bhij,bjhd->bihd", attn, v.float()).to(q.dtype)
 
 
 def _generate_sample(
