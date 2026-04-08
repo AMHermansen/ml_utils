@@ -232,6 +232,7 @@ def _attn_bwd_preprocess(
     configs=_bwd_configs(),
     key=["N_CTX_Q", "N_CTX_K", "BLOCK_D"],
     prune_configs_by={"early_config_prune": _prune_configs},
+    reset_to_zero=["dB"],
 )
 @triton.jit
 def _attn_bwd_dkdv(
@@ -279,6 +280,7 @@ def _attn_bwd_dkdv(
     N_CTX_K,
     qk_scale,
     HAS_BIAS: tl.constexpr,
+    BIAS_REQUIRES_ATOMIC: tl.constexpr,
     BLOCK_M: tl.constexpr,
     BLOCK_N: tl.constexpr,
     BLOCK_D: tl.constexpr,
@@ -344,9 +346,7 @@ def _attn_bwd_dkdv(
             qk = qk * qk_scale + b * LN2_REC
         else:
             qk = qk * qk_scale
-
         qk = tl.where(kv_mask[None, :], qk, float("-inf"))
-
         p = tl.where(
             lse[:, None] == float("-inf"), 0.0, tl.math.exp2(qk - lse[:, None])
         )
@@ -359,11 +359,11 @@ def _attn_bwd_dkdv(
         dk += tl.dot(tl.trans((ds * (qk_scale * LN2)).to(q.dtype)), q).to(tl.float32)
 
         if HAS_BIAS:
-            tl.store(
-                dB + offs_m[:, None] * stride_dbm + offs_n[None, :] * stride_dbn,
-                ds.to(dB.dtype.element_ty),
-                mask=valid,
-            )
+            db_ptrs = dB + offs_m[:, None] * stride_dbm + offs_n[None, :] * stride_dbn
+            if BIAS_REQUIRES_ATOMIC:
+                tl.atomic_add(db_ptrs, ds.to(dB.dtype.element_ty), mask=valid)
+            else:
+                tl.store(db_ptrs, ds.to(dB.dtype.element_ty), mask=valid)
 
     tl.store(
         dK + offs_n[:, None] * stride_dkn + offs_d[None, :] * stride_dkd,
@@ -497,6 +497,7 @@ def _attn_bwd_dq(
         mask=q_mask[:, None],
     )
 
+
 # Python helpers
 def _next_power_of_2(x: int) -> int:
     return 1 << (x - 1).bit_length()
@@ -507,8 +508,10 @@ def _prepare_mask(
 ) -> torch.Tensor:
     if mask.dtype != torch.bool:
         raise TypeError(f"mask must be bool, got {mask.dtype}")
-    while mask.dim() < 4:
-        mask = mask.unsqueeze(0)
+    if mask.dim() == 3:  # (B, Lq, Lk)
+        mask = mask.unsqueeze(1)
+    elif mask.dim() == 2:
+        mask = mask.unsqueeze(0).unsqueeze(0)
     mb, mh, msq, msk = mask.shape
     if msq != seq_q or msk != seq_k:
         raise ValueError(
@@ -518,7 +521,7 @@ def _prepare_mask(
         raise ValueError(
             f"mask shape {mask.shape} incompatible with batch={batch}, heads={heads}"
         )
-    return mask.expand(batch, heads, seq_q, seq_k)
+    return mask
 
 
 def _fuse_mask_into_bias(
@@ -531,12 +534,13 @@ def _fuse_mask_into_bias(
     dtype: torch.dtype,
     device: torch.device,
 ) -> torch.Tensor:
-    mask_exp = _prepare_mask(mask, batch, heads, seq_q, seq_k)
+    mask_prepared = _prepare_mask(mask, batch, heads, seq_q, seq_k)
     if bias is None:
-        fused = torch.zeros(batch, heads, seq_q, seq_k, dtype=dtype, device=device)
+        fused = torch.zeros(
+            batch, 1, seq_q, seq_k, dtype=dtype, device=device
+        ).masked_fill(~mask_prepared, float("-inf"))
     else:
-        fused = bias.clone()
-    fused.masked_fill_(~mask_exp, float("-inf"))
+        fused = bias.masked_fill(~mask_prepared, float("-inf"))
     return fused
 
 
@@ -544,13 +548,13 @@ def _get_bias_strides(bias):
     if bias is None:
         return (0, 0, 0, 0)
 
-    strides = bias.stride()
+    strides = list(bias.stride())  # Want inplace modifications
+    shape = bias.shape
     assert len(strides) == 4, "bias must be 4 dimensions (B, H, Sq, Sk)"
-    if strides[0] == 1:
-        strides = (0, *strides[1:])
-    if strides[1] == 1:
-        strides = (strides[0], 0, *strides[2:])
-    return strides
+    for i in range(4):
+        if shape[i] == 1:
+            strides[i] = 0
+    return tuple(strides)  # convert back to tuple
 
 
 # Forward python functional
@@ -641,10 +645,29 @@ def flash_attn_backward(
     dq = torch.empty_like(q)
     dk = torch.empty_like(k)
     dv = torch.empty_like(v)
-    dbias = torch.zeros_like(bias) if bias is not None else None
+    dbias = (
+        torch.zeros(bias.shape, dtype=torch.float32, device=bias.device)
+        if bias is not None
+        else None
+    )
 
-    sb, sbh, sbm, sbn = bias.stride() if bias is not None else (0, 0, 0, 0)
-    sdb, sdbh, sdbm, sdbn = dbias.stride() if dbias is not None else (0, 0, 0, 0)
+    bias_requires_atomic = False
+    if bias is not None:
+        if (
+            (b > 1 and bias.shape[0] == 1)
+            or (h > 1 and bias.shape[1] == 1)
+            or (sq > 1 and bias.shape[2] == 1)
+            or (sk > 1 and bias.shape[3] == 1)
+        ):
+            bias_requires_atomic = True
+
+    sb, sbh, sbm, sbn = _get_bias_strides(bias)
+    sdb, sdbh, sdbm, sdbn = _get_bias_strides(dbias)
+    _dbias_arg = (
+        dbias
+        if dbias is not None
+        else torch.empty(1, dtype=torch.float32, device=dq.device)
+    )  # dummy arg to avoid None in kernel launch
 
     BM_PRE = 64
     delta = torch.empty_like(lse)
@@ -678,7 +701,7 @@ def flash_attn_backward(
         dout,
         dk,
         dv,
-        dbias if dbias is not None else dq,
+        _dbias_arg,
         delta,
         q.stride(0),
         q.stride(1),
@@ -714,6 +737,7 @@ def flash_attn_backward(
         sk,
         qk_scale,
         HAS_BIAS=bias is not None,
+        BIAS_REQUIRES_ATOMIC=bias_requires_atomic,
         BLOCK_D=BLOCK_D,
     )
 
@@ -789,6 +813,7 @@ class FlashAttentionFunc(torch.autograd.Function):
         )
         ctx.had_bias = had_bias
         ctx.sm_scale = sm_scale
+        ctx.bias_shape = bias.shape if had_bias else None
         return out
 
     @staticmethod
@@ -805,6 +830,12 @@ class FlashAttentionFunc(torch.autograd.Function):
             bias=fused_bias,
             sm_scale=ctx.sm_scale,
         )
+        if ctx.had_bias and dbias is not None:
+            for dim, (grad_size, target_size) in enumerate(
+                zip(dbias.shape, ctx.bias_shape)
+            ):
+                if target_size == 1 and grad_size > 1:
+                    dbias = dbias.sum(dim=dim, keepdim=True)
         return dq, dk, dv, dbias if ctx.had_bias else None, None, None
 
 
