@@ -3,10 +3,12 @@ import torch as th
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
+from ml_utils.components.attention import BiasAttentionConfig
 from ml_utils.components.attention._backends import bias_flash_attention
 from ml_utils.components.attention._backends import (
     math_bias_attention as _ref_attention,
 )
+from ml_utils.components.attention.self_attention_bias import SelfAttentionBias
 
 CUDA_AVAILABLE = th.cuda.is_available()
 DEVICE = "cuda" if CUDA_AVAILABLE else "cpu"
@@ -15,18 +17,22 @@ MASK_SHAPES_KEYS = ["full", "bcast_head", "bcast_batch", "bcast_both", "2d"]
 BIAS_SHAPES_KEYS = ["full", "bcast_head", "bcast_batch", "bcast_both"]
 
 
-def _assert_close_metrics(
-    x, y, l1_tol=5e-2, rms_tol=5e-2, rel_rms_tol=5e-2, cos_tol=1e-3
-):
-    x = x.detach().float().reshape(-1)
-    y = y.detach().float().reshape(-1)
-
+def _compute_close_metrics(x, y):
     diff = x - y
     l1 = diff.abs().mean()
     rms = (diff.pow(2).mean()).sqrt()
     denom = (x.pow(2).mean()).sqrt() + 1e-8
     rel_rms = rms / denom
     cos_sim = th.dot(x, y) / (x.norm() * y.norm() + 1e-8)
+    return cos_sim, l1, rel_rms, rms
+
+
+def _assert_close_metrics(
+    x, y, l1_tol=5e-2, rms_tol=5e-2, rel_rms_tol=5e-2, cos_tol=1e-3
+):
+    x = x.detach().float().reshape(-1)
+    y = y.detach().float().reshape(-1)
+    cos_sim, l1, rel_rms, rms = _compute_close_metrics(x, y)
     if x.norm() < 1e-6 or y.norm() < 1e-6:
         cos_sim = 1  # avoid instability around 0
 
@@ -170,3 +176,84 @@ def test_bias_flash_attention(
 
     if bias is not None:
         _assert_close_metrics(bias2.grad, bias.grad)
+
+
+@given(
+    batch_size=st.integers(min_value=1, max_value=4),
+    seq_len=st.integers(min_value=16, max_value=64),
+    in_features=st.sampled_from([16, 32]),
+    bias_features=st.sampled_from([8, 16]),
+    nheads=st.integers(min_value=1, max_value=4),
+    # Triton requires head_dim to be a power of 2 and >= 16
+    head_dim=st.sampled_from([16, 32, 64]),
+    use_mask=st.booleans(),
+    dtype=st.sampled_from([th.float16, th.bfloat16]),
+)
+@settings(deadline=None, max_examples=10)
+def test_bias_attention_module(
+    batch_size,
+    seq_len,
+    in_features,
+    bias_features,
+    nheads,
+    head_dim,
+    use_mask,
+    dtype,
+):
+    if not CUDA_AVAILABLE:
+        pytest.skip("Need CUDA for custom flash attention implementation")
+
+    x = th.randn(batch_size, seq_len, in_features, dtype=dtype, device=DEVICE)
+    bias = th.randn(
+        batch_size, seq_len, seq_len, bias_features, dtype=dtype, device=DEVICE
+    )
+    mask = (
+        th.randint(0, 2, (batch_size, seq_len), device=DEVICE).bool()
+        if use_mask
+        else None
+    )
+
+    config = BiasAttentionConfig(
+        nheads=nheads,
+        head_dim=head_dim,
+        bias_attention_mode="math",
+    )
+
+    module_math = (
+        SelfAttentionBias(
+            in_features=in_features, bias_features=bias_features, config=config
+        )
+        .to(DEVICE)
+        .to(dtype)
+    )
+    module_triton = (
+        SelfAttentionBias(
+            in_features=in_features, bias_features=bias_features, config=config
+        )
+        .to(DEVICE)
+        .to(dtype)
+    )
+
+    module_triton.load_state_dict(module_math.state_dict())
+    module_triton.attention_bias_mode = "triton"
+
+    out_math = module_math(x, bias, mask)
+    out_triton = module_triton(x, bias, mask)
+    assert out_math.shape == out_triton.shape
+    _assert_close_metrics(out_triton, out_math)
+    out_math.sum().backward()
+    out_triton.sum().backward()
+
+    for (name_math, param_math), (name_triton, param_triton) in zip(
+        module_math.named_parameters(), module_triton.named_parameters()
+    ):
+        assert name_math == name_triton, "Module parameter structures do not match."
+
+        if param_math.grad is not None and param_triton.grad is not None:
+            _assert_close_metrics(
+                param_triton.grad, param_math.grad, l1_tol=5e-2, rms_tol=5e-2
+            )
+        else:
+            assert param_math.grad is None and param_triton.grad is None, (
+                f"Gradient missing in one backend for parameter: {name_math}"
+            )
