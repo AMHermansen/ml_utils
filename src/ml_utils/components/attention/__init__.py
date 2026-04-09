@@ -12,7 +12,7 @@ from .attention_config import (
 )
 from .packed_cross_attention import PackedCrossAttention
 from .packed_self_attention import PackedSelfAttention
-from .self_attention_bias import PackedSelfAttentionBias, SelfAttentionBias
+from .self_attention_bias import SelfAttentionBias
 
 __all__ = [
     "AttentionBiasMode",
@@ -21,7 +21,6 @@ __all__ = [
     "FlashAttentionKWArgs",
     "PackedCrossAttention",
     "PackedSelfAttention",
-    "PackedSelfAttentionBias",
     "SelfAttentionBias",
     "SelfAttentionConfig",
     "common_flash_attention_interface",
