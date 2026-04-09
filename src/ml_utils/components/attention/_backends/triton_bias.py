@@ -158,7 +158,7 @@ def _attn_fwd(
         qk = tl.where(kv_mask[None, :], qk, float("-inf"))
 
         m_ij = tl.maximum(m_i, tl.max(qk, 1))
-        safe_m = tl.where(m_ij == float("-inf"), m_i, m_ij)
+        safe_m = tl.where(m_ij == float("-inf"), tl.zeros_like(m_ij), m_ij)
         alpha = tl.math.exp2(m_i - safe_m)
         p = tl.math.exp2(qk - safe_m[:, None])
         l_i = l_i * alpha + tl.sum(p, 1)
@@ -233,6 +233,7 @@ def _attn_bwd_preprocess(
     key=["N_CTX_Q", "N_CTX_K", "BLOCK_D"],
     prune_configs_by={"early_config_prune": _prune_configs},
     reset_to_zero=["dB"],
+    restore_value=["dK", "dV"],
 )
 @triton.jit
 def _attn_bwd_dkdv(
@@ -262,6 +263,10 @@ def _attn_bwd_dkdv(
     stride_bh,
     stride_bm,
     stride_bn,
+    stride_dob,
+    stride_dom,
+    stride_doh,
+    stride_dod,
     stride_dkb,
     stride_dkn,
     stride_dkh,
@@ -292,7 +297,7 @@ def _attn_bwd_dkdv(
     Q += off_b * stride_qb + off_h * stride_qh
     K += off_b * stride_kb + off_h * stride_kh
     V += off_b * stride_vb + off_h * stride_vh
-    dO += off_b * stride_qb + off_h * stride_qh
+    dO += off_b * stride_dob + off_h * stride_doh
     dK += off_b * stride_dkb + off_h * stride_dkh
     dV += off_b * stride_dvb + off_h * stride_dvh
     if HAS_BIAS:
@@ -329,7 +334,7 @@ def _attn_bwd_dkdv(
             other=0.0,
         ).to(tl.float32)
         do = tl.load(
-            dO + offs_m[:, None] * stride_qm + offs_d[None, :] * stride_qd,
+            dO + offs_m[:, None] * stride_dom + offs_d[None, :] * stride_dod,
             mask=q_mask[:, None],
             other=0.0,
         ).to(tl.float32)
@@ -381,6 +386,7 @@ def _attn_bwd_dkdv(
     configs=_bwd_configs(),
     key=["N_CTX_Q", "N_CTX_K", "BLOCK_D"],
     prune_configs_by={"early_config_prune": _prune_configs},
+    restore_value=["dQ"],
 )
 @triton.jit
 def _attn_bwd_dq(
@@ -408,6 +414,10 @@ def _attn_bwd_dq(
     stride_bh,
     stride_bm,
     stride_bn,
+    stride_dob,
+    stride_dom,
+    stride_doh,
+    stride_dod,
     stride_dqb,
     stride_dqm,
     stride_dqh,
@@ -429,7 +439,7 @@ def _attn_bwd_dq(
     Q += off_b * stride_qb + off_h * stride_qh
     K += off_b * stride_kb + off_h * stride_kh
     V += off_b * stride_vb + off_h * stride_vh
-    dO += off_b * stride_qb + off_h * stride_qh
+    dO += off_b * stride_dob + off_h * stride_doh
     dQ += off_b * stride_dqb + off_h * stride_dqh
     if HAS_BIAS:
         B += off_b * stride_bb + off_h * stride_bh
@@ -444,7 +454,7 @@ def _attn_bwd_dq(
         other=0.0,
     ).to(tl.float32)
     do = tl.load(
-        dO + offs_m[:, None] * stride_qm + offs_d[None, :] * stride_qd,
+        dO + offs_m[:, None] * stride_dom + offs_d[None, :] * stride_dod,
         mask=q_mask[:, None],
         other=0.0,
     ).to(tl.float32)
@@ -717,6 +727,10 @@ def flash_attn_backward(
         sbh,
         sbm,
         sbn,
+        dout.stride(0),
+        dout.stride(1),
+        dout.stride(2),
+        dout.stride(3),
         dk.stride(0),
         dk.stride(1),
         dk.stride(2),
@@ -765,6 +779,10 @@ def flash_attn_backward(
         sbh,
         sbm,
         sbn,
+        dout.stride(0),
+        dout.stride(1),
+        dout.stride(2),
+        dout.stride(3),
         dq.stride(0),
         dq.stride(1),
         dq.stride(2),
