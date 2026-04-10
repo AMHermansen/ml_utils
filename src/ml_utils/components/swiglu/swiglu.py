@@ -1,4 +1,5 @@
 import logging
+from dataclasses import dataclass
 from typing import Literal, Protocol, TypeAlias
 
 import jaxtyping as jt
@@ -7,6 +8,7 @@ from torch import nn
 from typing_extensions import override
 
 from ml_utils.components.base import BaseComponent
+from ml_utils.utils import default
 
 from ._math_swiglu import math_swiglu
 from ._triton_swiglu import triton_swiglu
@@ -80,7 +82,7 @@ class SwiGLU(nn.Module):
         self,
         mode: Literal["swish", "mp", "gelu", "silu"] = "swish",
         *,
-        backend: SwiGLUBackends = "math",
+        backend: SwiGLUBackends = "triton",
     ):
         """SwiGLU activation.
 
@@ -126,7 +128,9 @@ class SwiGLU(nn.Module):
         self, tensor: jt.Float[th.Tensor, "... in_features"]
     ) -> jt.Float[th.Tensor, "... (in_features//2)"]:  # noqa: F821
         if tensor.device == th.device("cpu") and self._swiglu_backend == "triton":
-            self._logger.warning(f"Impossible to use tensors on cpu, while using swiglu-triton backend, switching to math-backend.")
+            self._logger.warning(
+                "Impossible to use tensors on cpu, while using swiglu-triton backend, switching to math-backend."
+            )
             self.swiglu_backend = "math"
 
         return self._swiglu_function(
@@ -136,36 +140,46 @@ class SwiGLU(nn.Module):
         )
 
 
+@dataclass
+class SwiGLUMLPConfig:
+    """Configuration for SwiGLU MLP.
+
+    Attributes:
+        upscale_factor (float, optional): Factor to upscale the hidden layer.
+                Defaults to 2.0.
+        mode: Literal["swish", "mp", "gelu", "silu"]: Mode of SwiGLU activation.
+            If "swish"/"silu", uses standard SwiGLU.
+            If "mp", uses the Magnitude-Preserving SwiGLU variant from EDM2.
+            If "gelu", uses the GeLU approximation using swish.
+        backend: SwiGLU backend to use.
+    """
+
+    upscale_factor: float = 2.0
+    mode: Literal["swish", "mp", "gelu", "silu"] = "swish"
+    backend: SwiGLUBackends = "triton"
+
+
 class SwiGLUMLP(BaseComponent):
     def __init__(
         self,
         in_features: int,
-        upscale_factor: float = 2.0,
-        mode: Literal["swish", "mp", "gelu", "silu"] = "swish",
-        *,
-        backend: SwiGLUBackends = "math", 
+        config: SwiGLUMLPConfig | None = None,
     ):
         """MLP with SwiGLU activation.
 
         Args:
             in_features (int): Number of input features.
-            upscale_factor (float, optional): Factor to upscale the hidden layer.
-                Defaults to 2.0.
-            mode: Literal["swish", "mp", "gelu", "silu"]: Mode of SwiGLU activation.
-                If "swish"/"silu", uses standard SwiGLU.
-                If "mp", uses the Magnitude-Preserving SwiGLU variant from EDM2.
-                If "gelu", uses the GeLU approximation using swish.
+            config: Configuration for the the SwiGLU MLP. For more information see `SwiGLUMLPConfig`.
         """
         super().__init__()
-        hidden_dimension = int(in_features * upscale_factor)
+        config = default(config, SwiGLUMLPConfig())
+        hidden_dimension = int(in_features * config.upscale_factor)
         self._hidden_dimension = hidden_dimension
-        self.net = nn.Sequential(
-            nn.Linear(in_features, 2 * hidden_dimension),
-            SwiGLU(mode=mode),
-            nn.Linear(hidden_dimension, in_features),
-        )
+        self._in_proj = nn.Linear(in_features, 2 * hidden_dimension)
+        self._activation = SwiGLU(mode=config.mode, backend=config.backend)
+        self._out_proj = nn.Linear(hidden_dimension, in_features)
         self._features = in_features
-        self._mode = mode
+        self._mode = config.mode
 
     @property
     @override
@@ -177,7 +191,15 @@ class SwiGLUMLP(BaseComponent):
     def in_features(self) -> int:
         return self._features
 
+    @property
+    def swiglu_backend(self) -> SwiGLUBackends:
+        return self._activation.swiglu_backend
+
+    @swiglu_backend.setter
+    def swiglu_backend(self, backend: SwiGLUBackends) -> None:
+        self._activation.swiglu_backend = backend
+
     def forward(
         self, tensor: jt.Float[th.Tensor, "... in_features"]
     ) -> jt.Float[th.Tensor, "... in_features"]:
-        return self.net(tensor)
+        return self._out_proj(self._activation(self._in_proj(tensor)))

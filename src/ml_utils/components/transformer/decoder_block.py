@@ -13,7 +13,7 @@ from ml_utils.components.attention import (
     SelfAttentionConfig,
 )
 from ml_utils.components.base import BaseComponent
-from ml_utils.components.swiglu import SwiGLUMLP
+from ml_utils.components.swiglu import SwiGLUMLP, SwiGLUMLPConfig
 from ml_utils.components.wrapper import Residual, ResidualConfig, ResidualWithContext
 from ml_utils.torch_utils.types import CulensTensor, PackedTensor
 from ml_utils.utils import exists
@@ -40,6 +40,7 @@ class TransformerDecoderBlockConfig:
             Options are "swish", "mp", "gelu", and "silu". See `SwiGLUMLP` for details.
         swiglu_upscale_factor: Factor to upscale the hidden dimension
             in the SwiGLU MLP. Default is 2.0.
+
     """
 
     self_attention_config: SelfAttentionConfig = field(
@@ -49,10 +50,9 @@ class TransformerDecoderBlockConfig:
         default_factory=CrossAttentionConfig
     )
     residual_config: ResidualConfig = field(default_factory=ResidualConfig)
+    swiglu_config: SwiGLUMLPConfig = field(default_factory=SwiGLUMLPConfig)
 
     do_self_attention_before_cross_attention: bool = True
-    swiglu_mode: Literal["swish", "mp", "gelu", "silu"] = "swish"
-    swiglu_upscale_factor: float = 2.0
 
 
 class TransformerDecoderBlock(BaseComponent):
@@ -117,8 +117,7 @@ class TransformerDecoderBlock(BaseComponent):
         self._feed_forward = residual_wrapper(
             SwiGLUMLP(
                 in_features=in_features,
-                mode=config.swiglu_mode,
-                upscale_factor=config.swiglu_upscale_factor,
+                config=config.swiglu_config,
             ),
         )
 
