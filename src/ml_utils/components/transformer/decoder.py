@@ -7,6 +7,7 @@ from torch import nn
 from typing_extensions import override
 
 from ml_utils.components.base import BaseComponent
+from ml_utils.components.swiglu import SwiGLUBackends
 from ml_utils.torch_utils.misc import ParameterNoWeightDecay
 from ml_utils.torch_utils.packing import (
     prepend_tokens_to_packed_tensor,

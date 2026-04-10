@@ -4,11 +4,12 @@ import torch as nn
 import torch as th
 from torch import nn
 
-from ml_utils.components.attention.self_attention_bias import SelfAttentionBias
-from ml_utils.components.mlp import MLP
+from ml_utils.components import SwiGLUMLP
+from ml_utils.components.attention import AttentionBiasMode, SelfAttentionBias
 from ml_utils.torch_utils.types import BatchedMatrixTensor
 from ml_utils.utils import default, exists
 
+from ..swiglu import SwiGLUBackends
 from .triangle_attention import TriangleAttention
 from .triangle_multiplication import TriangleMultiplication
 from .utils import PairFormerBlockConfig
@@ -30,6 +31,14 @@ class Dropout(nn.Module):
         *,
         axis: Literal["row", "column"] | None = None,
     ):
+        """Row and column dropout module for the PairFormer architecture.
+
+        Args:
+            probability: Dropout probability.
+            axis: Axis along which to apply dropout. "row" or "column". If None, reverts to
+                standard dropout.
+
+        """
         super().__init__()
         self._dropout = nn.Dropout(probability)
         self._axis = axis
@@ -57,10 +66,14 @@ class Dropout(nn.Module):
         batch_size, n_rows, n_cols, features = x.shape
 
         if self._axis == "row":
-            return th.ones((batch_size, 1, n_cols, features), device=x.device)
+            return th.ones(
+                (batch_size, 1, n_cols, features), device=x.device, dtype=x.dtype
+            )
 
         if self._axis == "column":
-            return th.ones((batch_size, n_rows, 1, features), device=x.device)
+            return th.ones(
+                (batch_size, n_rows, 1, features), device=x.device, dtype=x.dtype
+            )
 
         raise ValueError(f"Invalid axis: {self._axis}")
 
@@ -113,9 +126,8 @@ class PairFormerBlock(nn.Module):
             direction="ending",
             config=config.triangle_attention_config,
         )
-        self.pair_mlp = MLP(
+        self.pair_mlp = SwiGLUMLP(
             in_features=pair_features,
-            out_features=pair_features,
             config=config.pair_mlp_config,
         )
         self.dropout_row1 = Dropout(
@@ -140,9 +152,8 @@ class PairFormerBlock(nn.Module):
             bias_features=pair_features,
             config=config.single_attention_config,
         )
-        self.single_mlp = MLP(
+        self.single_mlp = SwiGLUMLP(
             in_features=single_features,
-            out_features=single_features,
             config=config.single_mlp_config,
         )
         if self._config.use_pre_mlp_norm:
@@ -197,6 +208,7 @@ class PairFormerBlock(nn.Module):
 
     def _compile_modules(self):
         # Increase cache limit test.
+        # We're not attempting to compile attention components relying on custom triton kernels.
         th._dynamo.config.cache_size_limit = 1000
         self.triangle_multiplication_outgoing = th.compile(
             self.triangle_multiplication_outgoing,
@@ -205,16 +217,6 @@ class PairFormerBlock(nn.Module):
         )
         self.triangle_multiplication_incoming = th.compile(
             self.triangle_multiplication_incoming,
-            dynamic=True,
-            fullgraph=True,
-        )
-        self.triangle_attention_starting = th.compile(
-            self.triangle_attention_starting,
-            dynamic=True,
-            fullgraph=True,
-        )
-        self.triangle_attention_ending = th.compile(
-            self.triangle_attention_ending,
             dynamic=True,
             fullgraph=True,
         )
@@ -229,3 +231,49 @@ class PairFormerBlock(nn.Module):
             dynamic=True,
             fullgraph=True,
         )
+
+    @property
+    def in_features(self):
+        """Number of input features in the primary sequences."""
+        return self._single_features
+
+    @property
+    def pair_features(self):
+        """Number of input features in the pairwise representations."""
+        return self._pair_features
+
+    @property
+    def single_features(self):
+        """Alias for in_features."""
+        return self._single_features
+
+    @property
+    def swiglu_backend(self) -> SwiGLUBackends:
+        if self._config.compile_modules:  # torch compile forces math path.
+            return "math"
+        assert self.single_mlp.swiglu_backend == self.pair_mlp.swiglu_backend, (
+            "single and pair MLP should use same swiglu backend."
+        )
+        return self.single_mlp.swiglu_backends
+
+    @swiglu_backend.setter
+    def swiglu_backend(self, swiglu_backend: SwiGLUBackends):
+        if self._config.compile_modules:
+            return
+        self.single_mlp.swiglu_backend = swiglu_backend
+        self.pair_mlp.swiglu_backend = swiglu_backend
+
+    @property
+    def attention_bias_mode(self) -> AttentionBiasMode:
+        assert (
+            self.single_attention.attention_bias_mode
+            == self.triangle_attention_ending.attention_bias_mode
+            == self.triangle_attention_starting.attention_bias_mode
+        )
+        return self.single_attention.attention_bias_mode
+
+    @attention_bias_mode.setter
+    def attention_bias_mode(self, attention_bias_mode: AttentionBiasMode):
+        self.single_attention.attention_bias_mode = attention_bias_mode
+        self.triangle_attention_ending.attention_bias_mode = attention_bias_mode
+        self.triangle_attention_starting.attention_bias_mode = attention_bias_mode

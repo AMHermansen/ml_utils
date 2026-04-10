@@ -77,24 +77,20 @@ class BiasTransformerEncoder(BaseComponent):
             layer.swiglu_backend == self._layers[0].swiglu_backend
             for layer in self._layers
         ), "All layers should have the same swiglu backend"
-        return self._layers[0].swiglu_backends
+        # Type checker only assumes that self._layers is a ModuleList[Module].
+        # And gets confused that non-Module attributes may not exist.
+        return self._layers[0].swiglu_backends  # type: ignore
 
     @swiglu_backend.setter
     def swiglu_backend(self, backend: SwiGLUBackends) -> None:
         for layer in self._layers:
-            layer.swiglu_backend = backend
+            # Type checker only assumes that self._layers is a ModuleList[Module].
+            # And gets confused that non-Module attributes may not exist.
+            layer.swiglu_backend = backend  # type: ignore
 
     @attention_bias_mode.setter
     def attention_bias_mode(self, mode: AttentionBiasMode) -> None:
         self._attention.attention_bias_mode = mode
-
-    @property
-    def swiglu_backend(self) -> SwiGLUBackends:
-        return self._feed_forward.swiglu_backend
-
-    @swiglu_backend.setter
-    def swiglu_backend(self, backend: SwiGLUBackends) -> None:
-        self._feed_forward.swiglu_backend = backend
 
     @property
     @override
@@ -124,6 +120,7 @@ class BiasTransformerEncoder(BaseComponent):
             mask: Optional mask tensor of shape (batch_size, seq_length).
 
         Returns:
+            Output tensor of shape (batch_size, seq_length, out_features).
 
         """
         for layer in self._layers:

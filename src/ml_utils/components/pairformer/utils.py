@@ -4,6 +4,7 @@ from typing import Literal
 from ml_utils.components.attention import AttentionBiasMode
 from ml_utils.components.attention.attention_config import BiasAttentionConfig
 from ml_utils.components.mlp import MLPConfig
+from ml_utils.components.swiglu import SwiGLUMLPConfig
 
 
 @dataclass
@@ -66,8 +67,8 @@ class PairFormerBlockConfig:
     single_attention_config: BiasAttentionConfig = field(
         default_factory=BiasAttentionConfig
     )
-    pair_mlp_config: MLPConfig = field(default_factory=MLPConfig)
-    single_mlp_config: MLPConfig = field(default_factory=MLPConfig)
+    pair_mlp_config: SwiGLUMLPConfig = field(default_factory=SwiGLUMLPConfig)
+    single_mlp_config: SwiGLUMLPConfig = field(default_factory=SwiGLUMLPConfig)
 
     dropout_probability: float = 0.25
     use_pre_mlp_norm: bool = False

@@ -1,6 +1,8 @@
 import torch as th
 from torch import nn
 
+from ml_utils.components.attention import AttentionBiasMode
+from ml_utils.components.swiglu import SwiGLUBackends
 from ml_utils.utils import default, exists
 
 from .pairformer_block import PairFormerBlock
@@ -78,3 +80,45 @@ class PairFormer(nn.Module):
                 mask,
             )
         return single_features, pair_features
+
+    @property
+    def in_features(self):
+        """Number of input features in the primary sequences."""
+        return self._single_features
+
+    @property
+    def pair_features(self):
+        """Number of input features in the pairwise representations."""
+        return self._pair_features
+
+    @property
+    def single_features(self):
+        """Alias for in_features."""
+        return self._single_features
+
+    @property
+    def swiglu_backend(self) -> SwiGLUBackends:
+        assert all(
+            block.swiglu_backend == self._blocks[0].swiglu_backend
+            for block in self._blocks
+        )
+        return self._blocks[0]
+
+    @swiglu_backend.setter
+    def swiglu_backend(self, swiglu_backend: SwiGLUBackends):
+        for block in self._blocks:
+            block.swiglu_backend = swiglu_backend
+
+    @property
+    def attention_bias_mode(self) -> AttentionBiasMode:
+        assert all(
+            block.attention_bias_mode.attention_bias_mode
+            == self._blocks[0].attention_bias_mode
+            for block in self._blocks
+        )
+        return self._blocks[0].attention_bias_mode
+
+    @attention_bias_mode.setter
+    def attention_bias_mode(self, attention_bias_mode: AttentionBiasMode):
+        for block in self._blocks:
+            block.attention_bias_mode = attention_bias_mode
