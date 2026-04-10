@@ -120,6 +120,7 @@ def _copy_values(
     )
 
 
+@pytest.mark.slow
 @given(
     batch_size=st.integers(min_value=1, max_value=4),
     num_heads=st.integers(min_value=1, max_value=4),
@@ -178,6 +179,7 @@ def test_bias_flash_attention(
         _assert_close_metrics(bias2.grad, bias.grad)
 
 
+@pytest.mark.slow
 @given(
     batch_size=st.integers(min_value=1, max_value=4),
     seq_len=st.integers(min_value=16, max_value=64),

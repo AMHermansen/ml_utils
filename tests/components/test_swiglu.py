@@ -81,6 +81,7 @@ def test_mlpswiglu_forward_shape(batch, dim):
     assert out.shape == (batch, dim)
 
 
+@pytest.mark.slow
 @pytest.mark.skipif(not CUDA_AVAILABLE, reason="Triton requires a CUDA device")
 @given(
     batch=st.integers(min_value=1, max_value=8),

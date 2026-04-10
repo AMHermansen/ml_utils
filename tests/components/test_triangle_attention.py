@@ -59,6 +59,7 @@ def _assert_close_metrics(
     assert cos_sim > (1 - cos_tol), f"Cosine similarity too low: {cos_sim}"
 
 
+@pytest.mark.slow
 @given(
     batch_size=st.integers(min_value=1, max_value=3),
     seq_len=st.integers(min_value=16, max_value=48),
