@@ -103,6 +103,7 @@ class SwiGLU(nn.Module):
         self._swiglu_function = select_swiglu_function(backend)
 
         self._logger = logging.getLogger(self.__class__.__name__)
+        self._has_warned_cpu = False
 
         if mode in {"swish", "silu"}:
             self.inner_factor, self.outer_factor = 1.0, 1.0
@@ -127,13 +128,20 @@ class SwiGLU(nn.Module):
     def forward(
         self, tensor: jt.Float[th.Tensor, "... in_features"]
     ) -> jt.Float[th.Tensor, "... (in_features//2)"]:  # noqa: F821
-        if tensor.device == th.device("cpu") and self._swiglu_backend == "triton":
-            self._logger.warning(
-                "Impossible to use tensors on cpu, while using swiglu-triton backend, switching to math-backend."
-            )
-            self.swiglu_backend = "math"
+        active_backend = self._swiglu_backend
+        if hasattr(th.compiler, "is_compiling") and th.compiler.is_compiling():
+            active_backend = "math"  # Move to math backend to let torch compile fuse linear with swiglu
 
-        return self._swiglu_function(
+        elif tensor.device == th.device("cpu") and self._swiglu_backend == "triton":
+            if not self._has_warned_cpu:
+                self._logger.warning(
+                    "Impossible to use tensors on cpu, while using swiglu-triton backend, switching to math-backend."
+                )
+                self._has_warned_cpu = True
+            active_backend = "math"
+        swiglu_func = select_swiglu_function(active_backend)
+
+        return swiglu_func(
             tensor,
             inner_factor=self.inner_factor,
             outer_factor=self.outer_factor,
