@@ -3,7 +3,6 @@ from typing import Literal
 
 from ml_utils.components.attention import AttentionBiasMode
 from ml_utils.components.attention.attention_config import BiasAttentionConfig
-from ml_utils.components.mlp import MLPConfig
 from ml_utils.components.swiglu import SwiGLUMLPConfig
 
 
@@ -53,9 +52,9 @@ class PairFormerBlockConfig:
         single_mlp_config: Configuration for the MLP applied to single features.
         dropout_probability: Dropout probability to apply after each operation.
         use_pre_mlp_norm: Whether to apply RMS Norm before the MLPs.
-        compile_modules: This is the preferred way to compile the pairformer block.
-            The reason directly compiling the block is not recommended is due to a bug in
-            the bias attention module which causes run-time errors when compiled.
+        compile_modules: Generally not encouraged. Performance tests seems to indicate
+            better performance using custom triton kernels. This is the preferred way
+            to compile the pairformer block, if you absolutely must.
     """
 
     triangle_multiplication_config: TriangleMultiplicationConfig = field(
