@@ -1,8 +1,9 @@
 from dataclasses import dataclass, field
 from typing import Literal
 
+from ml_utils.components.attention import AttentionBiasMode
 from ml_utils.components.attention.attention_config import BiasAttentionConfig
-from ml_utils.components.mlp import MLPBlockConfig, MLPConfig
+from ml_utils.components.mlp import MLPConfig
 
 
 @dataclass
@@ -30,13 +31,13 @@ class TriangleAttentionConfig:
             instability.
         use_bias: Whether to include a bias term in the attention mechanism.
         num_heads: Number of attention heads to use.
-        use_flex_attention: Whether to use flexible attention mechanism.
+        bias_attention_mode: Mode for applying bias in attention.
     """
 
     norm_type: Literal["layer", "rms"] | None = "rms"
     use_bias: bool = False
     num_heads: int = 4
-    use_flex_attention: bool = False
+    bias_attention_mode: AttentionBiasMode = "math"
 
 
 @dataclass

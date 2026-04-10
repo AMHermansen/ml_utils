@@ -23,7 +23,7 @@ def _compute_close_metrics(x, y):
     rms = (diff.pow(2).mean()).sqrt()
     denom = (x.pow(2).mean()).sqrt() + 1e-8
     rel_rms = rms / denom
-    cos_sim = th.dot(x, y) / (x.norm() * y.norm() + 1e-8)
+    cos_sim = (x * y).sum() / (x.norm() * y.norm() + 1e-8)
     return cos_sim, l1, rel_rms, rms
 
 
