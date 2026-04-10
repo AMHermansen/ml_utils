@@ -5,9 +5,13 @@ import torch as th
 from typing_extensions import override
 
 from ml_utils.components import SwiGLUMLP
-from ml_utils.components.attention import BiasAttentionConfig, SelfAttentionBias
+from ml_utils.components.attention import (
+    AttentionBiasMode,
+    BiasAttentionConfig,
+    SelfAttentionBias,
+)
 from ml_utils.components.base import BaseComponent
-from ml_utils.components.swiglu import SwiGLUMLPConfig
+from ml_utils.components.swiglu import SwiGLUBackends, SwiGLUMLPConfig
 from ml_utils.components.wrapper import Residual, ResidualConfig
 from ml_utils.torch_utils.types import BatchedMatrixTensor, BatchSequenceTensor
 
@@ -58,10 +62,7 @@ class BiasTransformerEncoderBlock(BaseComponent):
             )
         )
         self._feed_forward = ResidualWrapper(
-            SwiGLUMLP(
-                in_features=in_features,
-                config=self._config.swiglu_config
-            )
+            SwiGLUMLP(in_features=in_features, config=self._config.swiglu_config)
         )
 
     def forward(
@@ -83,6 +84,22 @@ class BiasTransformerEncoderBlock(BaseComponent):
         x = self._attention(x, bias, mask=mask)
         x = self._feed_forward(x)
         return x
+
+    @property
+    def attention_bias_mode(self) -> AttentionBiasMode:
+        return self._attention.attention_bias_mode
+
+    @attention_bias_mode.setter
+    def attention_bias_mode(self, mode: AttentionBiasMode) -> None:
+        self._attention.attention_bias_mode = mode
+
+    @property
+    def swiglu_backend(self) -> SwiGLUBackends:
+        return self._feed_forward.swiglu_backend
+
+    @swiglu_backend.setter
+    def swiglu_backend(self, backend: SwiGLUBackends) -> None:
+        self._feed_forward.swiglu_backend = backend
 
     @property
     @override

@@ -8,7 +8,7 @@ from typing_extensions import override
 
 from ml_utils.components.attention import PackedSelfAttention, SelfAttentionConfig
 from ml_utils.components.base import BaseComponent
-from ml_utils.components.swiglu import SwiGLUMLP, SwiGLUMLPConfig
+from ml_utils.components.swiglu import SwiGLUBackends, SwiGLUMLP, SwiGLUMLPConfig
 from ml_utils.components.wrapper import Residual, ResidualConfig, ResidualWithContext
 from ml_utils.torch_utils.types import CulensTensor, PackedTensor
 from ml_utils.utils import exists
@@ -156,6 +156,15 @@ class TransformerEncoderBlock(BaseComponent):
     @use_flash_attention.setter
     def use_flash_attention(self, value: bool):
         self.attention.use_flash_attention = value
+
+    @property
+    def swiglu_backend(self) -> SwiGLUBackends:
+        return self._feed_forward.swiglu_backend
+
+    @swiglu_backend.setter
+    def swiglu_backend(self, backend: SwiGLUBackends) -> None:
+        self._feed_forward.swiglu_backend = backend
+
 
     @property
     @override

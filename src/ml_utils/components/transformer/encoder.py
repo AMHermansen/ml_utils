@@ -15,6 +15,7 @@ from ml_utils.torch_utils.packing import (
 from ml_utils.torch_utils.types import CulensTensor, PackedTensor
 from ml_utils.utils import exists, maybe_add, maybe_subtract
 
+from ..swiglu import SwiGLUBackends
 from .encoder_block import TransformerEncoderBlock, TransformerEncoderBlockConfig
 
 PackedContextTensor: TypeAlias = jt.Float[th.Tensor, " packed_length context_dim"]
@@ -312,6 +313,23 @@ class TransformerEncoder(BaseComponent):
         for layer in self._layers:
             if hasattr(layer, "use_flash_attention"):
                 layer.use_flash_attention = value  # type: ignore
+
+    @property
+    def swiglu_backend(self) -> SwiGLUBackends:
+        assert all(
+            layer.swiglu_backend == self._layers[0].swiglu_backend
+            for layer in self._layers
+        )
+        # Type checker only assumes that self._layers is a ModuleList[Module].
+        # And gets confused that non-Module attributes may not exist.
+        return self._layers[0].swiglu_backend  # type: ignore
+
+    @swiglu_backend.setter
+    def swiglu_backend(self, value: SwiGLUBackends):
+        """Set whether to use flash attention in all encoder blocks."""
+        for layer in self._layers:
+            if hasattr(layer, "swiglu_backend"):
+                layer.swiglu_backend = value
 
     @property
     def has_registers(self) -> bool:
