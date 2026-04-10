@@ -1,19 +1,43 @@
-from typing import Literal
+import logging
+from typing import Literal, Protocol, TypeAlias
 
 import jaxtyping as jt
 import torch as th
 from torch import nn
-from torch.nn.functional import silu
 from typing_extensions import override
 
-from .base import BaseComponent
+from ml_utils.components.base import BaseComponent
+
+from ._math_swiglu import math_swiglu
+from ._triton_swiglu import triton_swiglu
+
+SwiGLUBackends: TypeAlias = Literal["math", "triton"]
+
+
+class SwishInterface(Protocol):
+    def __call__(
+        self,
+        tensor: jt.Float[th.Tensor, "... in_features"],
+        inner_factor: float = 1.0,
+        outer_factor: float = 1.0,
+    ) -> jt.Float[th.Tensor, "... in_features // 2"]: ...
+
+
+def select_swiglu_function(backend: SwiGLUBackends) -> SwishInterface:
+    if backend == "math":
+        return math_swiglu
+    if backend == "triton":
+        return triton_swiglu
+    raise ValueError(f"Unknown SwiGLU mode: {backend}")
 
 
 def swish_gated_linear_unit(
     tensor: jt.Float[th.Tensor, "... in_features"],
     inner_factor: float = 1.0,
     outer_factor: float = 1.0,
-) -> jt.Float[th.Tensor, "... in_features // 2"]:
+    *,
+    backend: SwiGLUBackends = "math",
+):
     """SwiGLU activation function.
 
     Applies the SwiGLU activation function to the input tensor.
@@ -24,37 +48,40 @@ def swish_gated_linear_unit(
     general form of SwiGLU.
 
     Args:
-        tensor (jt.Float[th.Tensor, "... in_features"]): Input tensor of shape (..., in_features)
-        inner_factor (float, optional): Scaling factor applied inside silu. Defaults to 1.0.
-        outer_factor (float, optional): Scaling factor applied outside silu. Defaults to 1.0.
+        tensor: Input tensor of shape (..., in_features)
+        inner_factor: Scaling factor applied inside silu. Defaults to 1.0.
+        outer_factor: Scaling factor applied outside silu. Defaults to 1.0.
+
+    Keyword Args:
+        backend: SwiGLU backend. Defaults to "math".
 
     Returns:
-        jt.Float[th.Tensor, "... in_features // 2"]: Output tensor of shape (..., in_features // 2)
+        Output tensor of shape (..., in_features // 2)
     """
-    x, gate = tensor.chunk(2, dim=-1)
-    return x * silu(inner_factor * gate) / outer_factor
-
-
-def gated_linear_unit(
-    tensor: jt.Float[th.Tensor, "... in_features"],
-):
-    """GLU activation function.
-
-    Applies the GLU activation function to the input tensor.
-    The input tensor is split into two halves along the last dimension.
-
-    Args:
-        tensor (jt.Float[th.Tensor, "... in_features"]): Input tensor of shape (..., in_features)
-
-    Returns:
-        jt.Float[th.Tensor, "... in_features // 2"]: Output tensor of shape (..., in_features // 2)
-    """
-    x, gate = tensor.chunk(2, dim=-1)
-    return x * th.sigmoid(gate)
+    return select_swiglu_function(backend)(tensor, inner_factor, outer_factor)
 
 
 class SwiGLU(nn.Module):
-    def __init__(self, mode: Literal["swish", "mp", "gelu", "silu"] = "swish"):
+    """SwiGLU activation.
+
+    Args:
+        mode: Literal["swish", "mp", "gelu", "silu"]: Mode of SwiGLU activation.
+            If "swish", uses standard SwiGLU.
+            If "mp", uses the Magnitude-Preserving SwiGLU variant from EDM2.
+            If "gelu", uses the GeLU approximation using swish.
+
+    Keyword Args:
+        backend: SwiGLU backend to use.
+            If math uses a naive mathematical implementation in pytorch.
+            If triton uses a fused triton kernel.
+    """
+
+    def __init__(
+        self,
+        mode: Literal["swish", "mp", "gelu", "silu"] = "swish",
+        *,
+        backend: SwiGLUBackends = "math",
+    ):
         """SwiGLU activation.
 
         Args:
@@ -62,8 +89,19 @@ class SwiGLU(nn.Module):
                 If "swish", uses standard SwiGLU.
                 If "mp", uses the Magnitude-Preserving SwiGLU variant from EDM2.
                 If "gelu", uses the GeLU approximation using swish.
+
+        Keyword Args:
+            backend: SwiGLU backend to use.
+                If math uses a naive mathematical implementation in pytorch.
+                If triton uses a fused triton kernel.
         """
         super().__init__()
+
+        self._swiglu_backend: SwiGLUBackends = backend
+        self._swiglu_function = select_swiglu_function(backend)
+
+        self._logger = logging.getLogger(self.__class__.__name__)
+
         if mode in {"swish", "silu"}:
             self.inner_factor, self.outer_factor = 1.0, 1.0
         elif mode == "mp":
@@ -75,11 +113,26 @@ class SwiGLU(nn.Module):
         else:
             raise ValueError(f"Unknown mode: {mode}")
 
+    @property
+    def swiglu_backend(self) -> SwiGLUBackends:
+        return self._swiglu_backend
+
+    @swiglu_backend.setter
+    def swiglu_backend(self, backend: SwiGLUBackends) -> None:
+        self._swiglu_backend = backend
+        self._swiglu_function = select_swiglu_function(backend)
+
     def forward(
         self, tensor: jt.Float[th.Tensor, "... in_features"]
     ) -> jt.Float[th.Tensor, "... (in_features//2)"]:  # noqa: F821
-        return swish_gated_linear_unit(
-            tensor, inner_factor=self.inner_factor, outer_factor=self.outer_factor
+        if tensor.device == th.device("cpu") and self._swiglu_backend == "triton":
+            self._logger.warning(f"Impossible to use tensors on cpu, while using swiglu-triton backend, switching to math-backend.")
+            self.swiglu_backend = "math"
+
+        return self._swiglu_function(
+            tensor,
+            inner_factor=self.inner_factor,
+            outer_factor=self.outer_factor,
         )
 
 
@@ -89,6 +142,8 @@ class SwiGLUMLP(BaseComponent):
         in_features: int,
         upscale_factor: float = 2.0,
         mode: Literal["swish", "mp", "gelu", "silu"] = "swish",
+        *,
+        backend: SwiGLUBackends = "math", 
     ):
         """MLP with SwiGLU activation.
 

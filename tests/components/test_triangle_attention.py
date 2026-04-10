@@ -13,13 +13,34 @@ th.manual_seed(0)
 th.cuda.manual_seed(0)
 
 
+def _select_tolerances(dtype):
+    if dtype == th.bfloat16:
+        # bfloat16 has huge dynamic range but very low precision (7 mantissa bits)
+        tolerances = {
+            "l1_tol": 1e-1,
+            "rms_tol": 1e-1,
+            "rel_rms_tol": 1e-1,
+            "cos_tol": 1e-3,
+        }
+    elif dtype == th.float16:
+        tolerances = {
+            "l1_tol": 5e-2,
+            "rms_tol": 5e-2,
+            "rel_rms_tol": 5e-2,
+            "cos_tol": 1e-3,
+        }
+    else:
+        tolerances = {}
+    return tolerances
+
+
 def _compute_close_metrics(x, y):
     diff = x - y
     l1 = diff.abs().mean()
     rms = (diff.pow(2).mean()).sqrt()
     denom = (x.pow(2).mean()).sqrt() + 1e-8
     rel_rms = rms / denom
-    cos_sim = th.dot(x, y) / (x.norm() * y.norm() + 1e-8)
+    cos_sim = (x * y).sum() / (x.norm() * y.norm() + 1e-8)
     return cos_sim, l1, rel_rms, rms
 
 
@@ -61,24 +82,8 @@ def test_triangle_attention_triton_vs_math(
     if not CUDA_AVAILABLE:
         pytest.skip("Triton triangle attention requires CUDA")
 
-    if dtype == th.bfloat16:
-        # bfloat16 has huge dynamic range but very low precision (7 mantissa bits)
-        tolerances = {
-            "l1_tol": 1e-1,
-            "rms_tol": 1e-1,
-            "rel_rms_tol": 1e-1,
-            "cos_tol": 1e-3,
-        }
-    elif dtype == th.float16:
-        tolerances = {
-            "l1_tol": 5e-2,
-            "rms_tol": 5e-2,
-            "rel_rms_tol": 5e-2,
-            "cos_tol": 1e-3,
-        }
-    else:
-        tolerances = {}
-    
+    tolerances = _select_tolerances(dtype)
+
     in_features = num_heads * head_dim
 
     # Optionally make sequence lengths shorter than the padded max to exercise masking

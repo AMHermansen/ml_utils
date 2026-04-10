@@ -1,7 +1,7 @@
+from .swiglu import SwiGLU, SwiGLUMLP
 from .attention import PackedSelfAttention
 from .embedding import CosineEmbedding, FourierEmbedding
 from .mlp import MLP, MLPBlock, MLPBlockConfig, MLPConfig, MLPContextConfig
-from .swiglu import SwiGLU, SwiGLUMLP
 from .transformer import (
     ClassAttentionPooling,
     TransformerDecoder,
