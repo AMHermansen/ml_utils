@@ -1,12 +1,10 @@
 """Utilities for handlind the different allowed qkv structures."""
 
-from collections.abc import Callable
 from dataclasses import dataclass
 from typing import cast
 
 import jaxtyping as jt
 import torch as th
-from flash_attn.cute import flash_attn_varlen_func
 
 from ml_utils.torch_utils.types import AllPackedQKVTypes, PackedMHATensor
 
@@ -111,40 +109,6 @@ def get_qkv_dtype(qkv: AllPackedQKVTypes) -> th.dtype:
     if isinstance(qkv, th.Tensor):
         return qkv.dtype
     raise ValueError(f"get_qkv_dtype received unexpected input: {type(qkv)}")
-
-
-def detect_qkv_structure(
-    qkv: AllPackedQKVTypes,
-) -> tuple[Callable[..., PackedMHATensor], bool]:
-    """Utility function to detect how qkv is structured.
-
-    Finds the correct flash attention implementation for the provided qkv structure.
-    Also return a boolean if cross-attention is possible, (and thus different
-    cu_seqlens) are required for q / kv.
-
-    Args:
-        qkv: The Query, Key, and Value tensors.
-            They can either be grouped together as three separate tensors in a tuple,
-            or kv can be merged into a single tensor, or all qkv can be merged into a
-            single tensor.
-
-            Non-merged tensors should have size: (packed_length nheads dimension).
-            Merged tensors should have size: (packed_length n_merge nheads dimension).
-
-    Returns:
-        tuple: Where the first element is the proper flash attention implementation.
-            The Second element is a boolean deciding if cross-attention is possible.
-
-    """
-    if isinstance(qkv, tuple) and len(qkv) == 3:
-        # We have 3 separate tensors, one for q, k, and v.
-        return flash_attn_varlen_func, True  # type: ignore
-    if isinstance(qkv, tuple) and len(qkv) == 2:
-        # Only two separate tensors (i.e. cross attention with kv merged)
-        return flash_attn_varlen_kvpacked_func, True  # type: ignore
-    if isinstance(qkv, th.Tensor):
-        return flash_attn_varlen_qkvpacked_func, False  # type: ignore
-    raise ValueError(f"detect_qkv_structure received unexpected input: {type(qkv)}")
 
 
 def transform_qkv_to_bfloat16(
