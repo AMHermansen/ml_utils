@@ -4,6 +4,9 @@ import triton
 import triton.language as tl
 
 
+def _next_power_of_2(x: int) -> int:
+    return 1 << (x - 1).bit_length()
+
 # Configs
 def _swiglu_configs():
     return [
@@ -16,7 +19,7 @@ def _swiglu_configs():
 
 
 # Triton Kernels
-@triton.autotune(configs=_swiglu_configs(), key=["M", "D"])
+@triton.autotune(configs=_swiglu_configs(), key=["BUCKET_M", "D"])
 @triton.jit
 def _swiglu_fwd_kernel(
     x_ptr,
@@ -31,6 +34,7 @@ def _swiglu_fwd_kernel(
     inv_outer_factor: tl.constexpr,  # Should be fixed by SwiGLU module
     BLOCK_M: tl.constexpr,
     BLOCK_D: tl.constexpr,
+    BUCKET_M: tl.constexpr,
 ):
     pid_m, pid_d = tl.program_id(0), tl.program_id(1)
     offs_m = pid_m * BLOCK_M + tl.arange(0, BLOCK_M)
@@ -54,7 +58,7 @@ def _swiglu_fwd_kernel(
     tl.store(out_ptrs, out.to(out_ptr.dtype.element_ty), mask=mask)
 
 
-@triton.autotune(configs=_swiglu_configs(), key=["M", "D"])
+@triton.autotune(configs=_swiglu_configs(), key=["BUCKET_M", "D"])
 @triton.jit
 def _swiglu_bwd_kernel(
     x_ptr,
@@ -70,6 +74,7 @@ def _swiglu_bwd_kernel(
     inv_outer_factor: tl.constexpr,  # Should be fixed by SwiGLU module
     BLOCK_M: tl.constexpr,
     BLOCK_D: tl.constexpr,
+    BUCKET_M: tl.constexpr,
 ):
     pid_m, pid_d = tl.program_id(0), tl.program_id(1)
     offs_m = pid_m * BLOCK_M + tl.arange(0, BLOCK_M)
@@ -140,6 +145,7 @@ class FusedSwiGLUFunction(th.autograd.Function):
             D,
             inner_factor,
             inv_outer_factor,
+            BUCKET_M=_next_power_of_2(M),
         )
 
         ctx.save_for_backward(x)
@@ -178,6 +184,7 @@ class FusedSwiGLUFunction(th.autograd.Function):
             D,
             ctx.inner_factor,
             ctx.inv_outer_factor,
+            BUCKET_M=_next_power_of_2(M),
         )
 
         return dx_2d.view(original_shape), None, None

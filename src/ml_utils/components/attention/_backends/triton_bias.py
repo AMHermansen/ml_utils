@@ -69,7 +69,7 @@ def _prune_configs(configs, named_args, **kwargs):
 # Triton Kernels
 @triton.autotune(
     configs=_fwd_configs(),
-    key=["N_CTX_Q", "N_CTX_K", "BLOCK_D"],
+    key=["BUCKET_Q", "BUCKET_K", "BLOCK_D"],
     prune_configs_by={"early_config_prune": _prune_configs},
 )
 @triton.jit
@@ -109,6 +109,8 @@ def _attn_fwd(
     BLOCK_M: tl.constexpr,
     BLOCK_N: tl.constexpr,
     BLOCK_D: tl.constexpr,
+    BUCKET_Q: tl.constexpr,
+    BUCKET_K: tl.constexpr,
 ):
     pid_m = tl.program_id(0)
     pid_bh = tl.program_id(1)
@@ -230,7 +232,7 @@ def _attn_bwd_preprocess(
 
 @triton.autotune(
     configs=_bwd_configs(),
-    key=["N_CTX_Q", "N_CTX_K", "BLOCK_D"],
+    key=["BUCKET_Q", "BUCKET_K", "BLOCK_D"],
     prune_configs_by={"early_config_prune": _prune_configs},
     reset_to_zero=["dB"],
     restore_value=["dK", "dV"],
@@ -289,6 +291,9 @@ def _attn_bwd_dkdv(
     BLOCK_M: tl.constexpr,
     BLOCK_N: tl.constexpr,
     BLOCK_D: tl.constexpr,
+    BUCKET_Q: tl.constexpr,
+    BUCKET_K: tl.constexpr,
+
 ):
     start_n = tl.program_id(0) * BLOCK_N
     pid_bh = tl.program_id(1)
@@ -384,7 +389,7 @@ def _attn_bwd_dkdv(
 
 @triton.autotune(
     configs=_bwd_configs(),
-    key=["N_CTX_Q", "N_CTX_K", "BLOCK_D"],
+    key=["BUCKET_Q", "BUCKET_K", "BLOCK_D"],
     prune_configs_by={"early_config_prune": _prune_configs},
     restore_value=["dQ"],
 )
@@ -431,6 +436,8 @@ def _attn_bwd_dq(
     BLOCK_M: tl.constexpr,
     BLOCK_N: tl.constexpr,
     BLOCK_D: tl.constexpr,
+    BUCKET_Q: tl.constexpr,
+    BUCKET_K: tl.constexpr,
 ):
     start_m = tl.program_id(0) * BLOCK_M
     pid_bh = tl.program_id(1)
@@ -512,6 +519,9 @@ def _attn_bwd_dq(
 def _next_power_of_2(x: int) -> int:
     return 1 << (x - 1).bit_length()
 
+def _next_power_of_2_above_value(x: int, value=16) -> int:
+    return max(_next_power_of_2(x), value)
+
 
 def _prepare_mask(
     mask: th.Tensor, batch: int, heads: int, seq_q: int, seq_k: int
@@ -592,6 +602,9 @@ def flash_attn_forward(
 
     sb, sbh, sbm, sbn = _get_bias_strides(bias)
 
+    bucket_q = _next_power_of_2_above_value(sq)
+    bucket_k = _next_power_of_2_above_value(sk)
+
     grid = lambda args: (triton.cdiv(sq, args["BLOCK_M"]), b * h)
     _attn_fwd[grid](
         q,
@@ -627,6 +640,8 @@ def flash_attn_forward(
         qk_scale,
         HAS_BIAS=bias is not None,
         BLOCK_D=BLOCK_D,
+        BUCKET_Q=bucket_q,
+        BUCKET_K=bucket_k,
     )
     return out, lse
 
@@ -677,6 +692,9 @@ def flash_attn_backward(
         dbias if dbias is not None else th.empty(1, dtype=th.float32, device=dq.device)
     )  # dummy arg to avoid None in kernel launch
 
+    bucket_q = _next_power_of_2_above_value(sq)
+    bucket_k = _next_power_of_2_above_value(sk)
+
     BM_PRE = 64
     delta = th.empty_like(lse)
     pre_grid = (triton.cdiv(sq, BM_PRE), b * h)
@@ -698,6 +716,7 @@ def flash_attn_backward(
         BLOCK_D=BLOCK_D,
         num_warps=4,
     )
+
 
     dkdv_grid = lambda args: (triton.cdiv(sk, args["BLOCK_N"]), b * h)
     _attn_bwd_dkdv[dkdv_grid](
@@ -751,6 +770,8 @@ def flash_attn_backward(
         HAS_BIAS=bias is not None,
         BIAS_REQUIRES_ATOMIC=bias_requires_atomic,
         BLOCK_D=BLOCK_D,
+        BUCKET_Q=bucket_q,
+        BUCKET_K=bucket_k,
     )
 
     dq_grid = lambda args: (triton.cdiv(sq, args["BLOCK_M"]), b * h)
@@ -794,6 +815,8 @@ def flash_attn_backward(
         qk_scale,
         HAS_BIAS=bias is not None,
         BLOCK_D=BLOCK_D,
+        BUCKET_Q=bucket_q,
+        BUCKET_K=bucket_k,
     )
 
     dq = dq[..., :d]
