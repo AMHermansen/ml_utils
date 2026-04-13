@@ -1,3 +1,4 @@
+import logging
 from typing import Literal
 
 import torch as nn
@@ -102,6 +103,7 @@ class PairFormerBlock(nn.Module):
         """
         config = default(config, PairFormerBlockConfig())
         super().__init__()
+        self._logger = logging.getLogger(self.__class__.__name__)
         self._single_features = single_features
         self._pair_features = pair_features
         self._config = config
@@ -156,10 +158,8 @@ class PairFormerBlock(nn.Module):
             in_features=single_features,
             config=config.single_mlp_config,
         )
-        if self._config.use_pre_mlp_norm:
-            self._pre_mlp_norm = nn.RMSNorm(single_features)
-        else:
-            self._pre_mlp_norm = nn.Identity()
+        self._pre_single_mlp_norm = nn.RMSNorm(single_features)
+        self._pre_pair_mlp_norm = nn.RMSNorm(pair_features)
         if self._config.compile_modules:
             self._compile_modules()
 
@@ -196,10 +196,12 @@ class PairFormerBlock(nn.Module):
         pair_features = pair_features + self.dropout_col1(
             self.triangle_attention_ending(pair_features, seq_lens)
         )
-        pair_features = pair_features + self.pair_mlp(pair_features)
+        pair_features = pair_features + self.pair_mlp(
+            self._pre_pair_mlp_norm(pair_features)
+        )
 
         single_features = single_features + self.single_attention(
-            single_features,
+            self._pre_single_mlp_norm(single_features),
             bias=pair_features,
             mask=mask,
         )
@@ -251,10 +253,9 @@ class PairFormerBlock(nn.Module):
     def swiglu_backend(self) -> SwiGLUBackends:
         if self._config.compile_modules:  # torch compile forces math path.
             return "math"
-        assert self.single_mlp.swiglu_backend == self.pair_mlp.swiglu_backend, (
-            "single and pair MLP should use same swiglu backend."
-        )
-        return self.single_mlp.swiglu_backends
+        if self.single_mlp.swiglu_backend != self.pair_mlp.swiglu_backend:
+            self._logger.warning("Ambiguous swiglu backend")
+        return self.single_mlp.swiglu_backend
 
     @swiglu_backend.setter
     def swiglu_backend(self, swiglu_backend: SwiGLUBackends):
@@ -265,11 +266,12 @@ class PairFormerBlock(nn.Module):
 
     @property
     def attention_bias_mode(self) -> AttentionBiasMode:
-        assert (
+        if not (
             self.single_attention.attention_bias_mode
             == self.triangle_attention_ending.attention_bias_mode
             == self.triangle_attention_starting.attention_bias_mode
-        )
+        ):
+            self._logger.warning("Ambiguous attention bias backend")
         return self.single_attention.attention_bias_mode
 
     @attention_bias_mode.setter

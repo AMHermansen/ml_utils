@@ -1,3 +1,5 @@
+import logging
+
 import torch as th
 from torch import nn
 
@@ -18,6 +20,7 @@ class PairFormer(nn.Module):
     ):
         config = default(config, PairFormerConfig())
         super().__init__()
+        self._logger = logging.getLogger(self.__class__.__name__)
         self._single_features = single_features
         self._pair_features = pair_features
         self._config = config
@@ -98,11 +101,12 @@ class PairFormer(nn.Module):
 
     @property
     def swiglu_backend(self) -> SwiGLUBackends:
-        assert all(
+        if not all(
             block.swiglu_backend == self._blocks[0].swiglu_backend
             for block in self._blocks
-        )
-        return self._blocks[0]
+        ):
+            self._logger.warning("Ambiguous swiglu backend")
+        return self._blocks[0].swiglu_backend
 
     @swiglu_backend.setter
     def swiglu_backend(self, swiglu_backend: SwiGLUBackends):
@@ -111,11 +115,12 @@ class PairFormer(nn.Module):
 
     @property
     def attention_bias_mode(self) -> AttentionBiasMode:
-        assert all(
-            block.attention_bias_mode.attention_bias_mode
+        if not all(
+            block.attention_bias_mode
             == self._blocks[0].attention_bias_mode
             for block in self._blocks
-        )
+        ):
+            self._logger.warning("Ambiguous attention backend")
         return self._blocks[0].attention_bias_mode
 
     @attention_bias_mode.setter
