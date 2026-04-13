@@ -81,4 +81,4 @@ class BiasAttentionConfig:
     out_bias: bool = False
     bias_bias: bool = False
     gate_bias: bool = False
-    bias_attention_mode: AttentionBiasMode = "math"
+    bias_attention_mode: AttentionBiasMode = "triton"

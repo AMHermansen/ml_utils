@@ -37,7 +37,7 @@ class TriangleAttentionConfig:
     norm_type: Literal["layer", "rms"] | None = "rms"
     use_bias: bool = False
     num_heads: int = 4
-    bias_attention_mode: AttentionBiasMode = "math"
+    bias_attention_mode: AttentionBiasMode = "triton"
 
 
 @dataclass
@@ -70,7 +70,6 @@ class PairFormerBlockConfig:
     single_mlp_config: SwiGLUMLPConfig = field(default_factory=SwiGLUMLPConfig)
 
     dropout_probability: float = 0.25
-    use_pre_mlp_norm: bool = False
     compile_modules: bool = False
 
 
