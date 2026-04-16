@@ -53,10 +53,14 @@ class TriangleMultiplication(BaseComponent):
 
         self._ab_proj = nn.Linear(in_features, 4 * in_features, bias=config.use_bias)
         self._gate_proj = nn.Sequential(
-            nn.Linear(in_features, in_features),
+            nn.Linear(in_features, in_features, bias=config.use_bias),
             nn.Sigmoid(),
         )
         self._triangle_eq = prepare_einsum_equation(direction)
+        self._out_operation = nn.Sequential(
+            instantiate_norm_layer(config.norm_type, in_features),
+            nn.Linear(in_features, in_features, config.use_bias),
+        )
 
     @property
     @override
@@ -88,7 +92,7 @@ class TriangleMultiplication(BaseComponent):
         mask = self.create_mask(seq_lens, x)
         a = self.apply_mask(a, mask)
         b = self.apply_mask(b, mask)
-        return gate * th.einsum(self._triangle_eq, a, b)
+        return gate * self._out_operation(th.einsum(self._triangle_eq, a, b))
 
     @staticmethod
     def create_mask(seq_lens: th.Tensor, x: BatchedMatrixTensor) -> th.Tensor:
