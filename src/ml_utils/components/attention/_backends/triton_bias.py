@@ -62,7 +62,7 @@ def _prune_configs(configs, named_args, **kwargs):
         BM, BN, s = cfg.kwargs["BLOCK_M"], cfg.kwargs["BLOCK_N"], cfg.num_stages
         return (BM * BLOCK_D + s * 2 * BN * BLOCK_D) * 2
 
-    safe = [cfg for cfg in configs if _est(cfg) * 1.2 < max_shmem]
+    safe = [cfg for cfg in configs if _est(cfg) * 1.5 < max_shmem]
     return safe or [min(configs, key=_est)]
 
 
@@ -112,8 +112,13 @@ def _attn_fwd(
     BUCKET_Q: tl.constexpr,
     BUCKET_K: tl.constexpr,
 ):
-    pid_m = tl.program_id(0)
-    pid_bh = tl.program_id(1)
+    full_pid = tl.program_id(0)
+
+    num_pid_m = tl.cdiv(N_CTX_Q, BLOCK_M)
+
+    pid_m = full_pid % num_pid_m
+    pid_bh = full_pid // num_pid_m
+
     off_b, off_h = pid_bh // H, pid_bh % H
 
     Q += off_b * stride_qb + off_h * stride_qh
@@ -204,8 +209,13 @@ def _attn_bwd_preprocess(
     BLOCK_M: tl.constexpr,
     BLOCK_D: tl.constexpr,
 ):
-    pid_m = tl.program_id(0)
-    pid_bh = tl.program_id(1)
+    full_pid = tl.program_id(0)
+
+    num_pid_m = tl.cdiv(N_CTX_Q, BLOCK_M)
+
+    pid_m = full_pid % num_pid_m
+    pid_bh = full_pid // num_pid_m
+
     off_b, off_h = pid_bh // H, pid_bh % H
     offs_m = pid_m * BLOCK_M + tl.arange(0, BLOCK_M)
     offs_d = tl.arange(0, BLOCK_D)
@@ -295,9 +305,15 @@ def _attn_bwd_dkdv(
     BUCKET_K: tl.constexpr,
 
 ):
-    start_n = tl.program_id(0) * BLOCK_N
-    pid_bh = tl.program_id(1)
-    off_b, off_h = pid_bh // H, pid_bh % H
+    full_pid = tl.program_id(0)
+    num_pid_n = tl.cdiv(N_CTX_K, BLOCK_N)
+
+    pid_n = full_pid % num_pid_n
+    pid_bh = full_pid // num_pid_n
+
+    start_n = pid_n * BLOCK_N
+    off_b = pid_bh // H
+    off_h = pid_bh % H
 
     Q += off_b * stride_qb + off_h * stride_qh
     K += off_b * stride_kb + off_h * stride_kh
@@ -439,9 +455,15 @@ def _attn_bwd_dq(
     BUCKET_Q: tl.constexpr,
     BUCKET_K: tl.constexpr,
 ):
-    start_m = tl.program_id(0) * BLOCK_M
-    pid_bh = tl.program_id(1)
-    off_b, off_h = pid_bh // H, pid_bh % H
+    full_pid = tl.program_id(0)
+    num_pid_m = tl.cdiv(N_CTX_Q, BLOCK_M)
+
+    pid_m = full_pid % num_pid_m
+    pid_bh = full_pid // num_pid_m
+
+    start_m = pid_m * BLOCK_M
+    off_b = pid_bh // H
+    off_h = pid_bh % H
 
     Q += off_b * stride_qb + off_h * stride_qh
     K += off_b * stride_kb + off_h * stride_kh
@@ -605,7 +627,7 @@ def flash_attn_forward(
     bucket_q = _next_power_of_2_above_value(sq)
     bucket_k = _next_power_of_2_above_value(sk)
 
-    grid = lambda args: (triton.cdiv(sq, args["BLOCK_M"]), b * h)
+    grid = lambda args: (triton.cdiv(sq, args["BLOCK_M"]) * b * h,)
     _attn_fwd[grid](
         q,
         k,
@@ -697,7 +719,7 @@ def flash_attn_backward(
 
     BM_PRE = 64
     delta = th.empty_like(lse)
-    pre_grid = (triton.cdiv(sq, BM_PRE), b * h)
+    pre_grid = (triton.cdiv(sq, BM_PRE) * b * h, )
     _attn_bwd_preprocess[pre_grid](
         out,
         dout,
@@ -718,7 +740,7 @@ def flash_attn_backward(
     )
 
 
-    dkdv_grid = lambda args: (triton.cdiv(sk, args["BLOCK_N"]), b * h)
+    dkdv_grid = lambda args: (triton.cdiv(sk, args["BLOCK_N"]) * b * h,)
     _attn_bwd_dkdv[dkdv_grid](
         q,
         k,
@@ -774,7 +796,7 @@ def flash_attn_backward(
         BUCKET_K=bucket_k,
     )
 
-    dq_grid = lambda args: (triton.cdiv(sq, args["BLOCK_M"]), b * h)
+    dq_grid = lambda args: (triton.cdiv(sq, args["BLOCK_M"]) * b * h,)
     _attn_bwd_dq[dq_grid](
         q,
         k,
