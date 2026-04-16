@@ -53,7 +53,8 @@ class TriangleMultiplication(BaseComponent):
 
         self._ab_proj = nn.Linear(in_features, 4 * in_features, bias=config.use_bias)
         self._gate_proj = nn.Sequential(
-            nn.Sigmoid(), nn.Linear(in_features, in_features)
+            nn.Linear(in_features, in_features),
+            nn.Sigmoid(),
         )
         self._triangle_eq = prepare_einsum_equation(direction)
 
