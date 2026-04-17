@@ -14,6 +14,7 @@ from ..swiglu import SwiGLUBackends
 from .triangle_attention import TriangleAttention
 from .triangle_multiplication import TriangleMultiplication
 from .utils import PairFormerBlockConfig
+from ..utils import instantiate_norm_layer
 
 
 class Dropout(nn.Module):
@@ -158,8 +159,10 @@ class PairFormerBlock(nn.Module):
             in_features=single_features,
             config=config.single_mlp_config,
         )
-        self._pre_single_mlp_norm = nn.RMSNorm(single_features)
-        self._pre_pair_mlp_norm = nn.RMSNorm(pair_features)
+        self._pre_single_attention_single_norm = instantiate_norm_layer(self._config.norm_type, single_features)
+        self._pre_single_attention_pair_norm = instantiate_norm_layer(self._config.norm_type, pair_features)
+        self._pre_single_mlp_norm = instantiate_norm_layer(self._config.norm_type, single_features)
+        self._pre_pair_mlp_norm = instantiate_norm_layer(self._config.norm_type, pair_features)
         if self._config.compile_modules:
             self._compile_modules()
 
@@ -201,11 +204,13 @@ class PairFormerBlock(nn.Module):
         )
 
         single_features = single_features + self.single_attention(
-            self._pre_single_mlp_norm(single_features),
-            bias=pair_features,
+            self._pre_single_attention_single_norm(single_features),
+            bias=self._pre_single_attention_pair_norm(pair_features),
             mask=mask,
         )
-        single_features = single_features + self.single_mlp(single_features)
+        single_features = single_features + self.single_mlp(
+            self._pre_single_mlp_norm(single_features),
+        )
         return single_features, pair_features
 
     def _compile_modules(self):

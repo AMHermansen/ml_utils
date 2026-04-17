@@ -50,8 +50,9 @@ class PairFormerBlockConfig:
         single_attention_config: Configuration for the single attention operation.
         pair_mlp_config: Configuration for the MLP applied to pair features.
         single_mlp_config: Configuration for the MLP applied to single features.
+        norm_type: Type of normalization to use. Options are "layer", "rms", or None.
+            This defines the norm layers to using before MLPs and Single attention.
         dropout_probability: Dropout probability to apply after each operation.
-        use_pre_mlp_norm: Whether to apply RMS Norm before the MLPs.
         compile_modules: Generally not encouraged. Performance tests seems to indicate
             better performance using custom triton kernels. This is the preferred way
             to compile the pairformer block, if you absolutely must.
@@ -69,6 +70,7 @@ class PairFormerBlockConfig:
     pair_mlp_config: SwiGLUMLPConfig = field(default_factory=SwiGLUMLPConfig)
     single_mlp_config: SwiGLUMLPConfig = field(default_factory=SwiGLUMLPConfig)
 
+    norm_type: Literal["layer", "rms"] | None = "rms"
     dropout_probability: float = 0.25
     compile_modules: bool = False
 
