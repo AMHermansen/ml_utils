@@ -1,4 +1,4 @@
-from ._math_swiglu import gated_linear_unit
+from ._triton_swiglu import gated_linear_unit
 from .swiglu import (
     SwiGLU,
     SwiGLUBackends,

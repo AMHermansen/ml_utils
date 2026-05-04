@@ -10,8 +10,7 @@ from typing_extensions import override
 from ml_utils.components.base import BaseComponent
 from ml_utils.utils import default
 
-from ._math_swiglu import math_swiglu
-from ._triton_swiglu import triton_swiglu
+from ._triton_swiglu import math_swiglu, triton_swiglu
 
 SwiGLUBackends: TypeAlias = Literal["math", "triton"]
 
@@ -109,10 +108,10 @@ class SwiGLU(nn.Module):
             self.inner_factor, self.outer_factor = 1.0, 1.0
         elif mode == "mp":
             self.inner_factor, self.outer_factor = 1.0, 0.596
-            # See https://arxiv.org/pdf/2312.02696 Eq: 80
+            # See https://arxiv.org/abs/2312.02696 Eq: 80
         elif mode == "gelu":
             self.inner_factor, self.outer_factor = 1.702, 1.702
-            # See https://arxiv.org/pdf/1606.08415 Section 2
+            # See https://arxiv.org/abs/1606.08415 Section 2
         else:
             raise ValueError(f"Unknown mode: {mode}")
 
@@ -129,10 +128,7 @@ class SwiGLU(nn.Module):
         self, tensor: jt.Float[th.Tensor, "... in_features"]
     ) -> jt.Float[th.Tensor, "... (in_features//2)"]:  # noqa: F821
         active_backend = self._swiglu_backend
-        if hasattr(th.compiler, "is_compiling") and th.compiler.is_compiling():
-            active_backend = "math"  # Move to math backend to let torch compile fuse linear with swiglu
-
-        elif tensor.device == th.device("cpu") and self._swiglu_backend == "triton":
+        if tensor.device == th.device("cpu") and self._swiglu_backend == "triton":
             if not self._has_warned_cpu:
                 self._logger.warning(
                     "Impossible to use tensors on cpu, while using swiglu-triton backend, switching to math-backend."

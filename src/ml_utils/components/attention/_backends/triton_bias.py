@@ -642,7 +642,7 @@ def _get_mask_strides(mask: th.Tensor | None) -> tuple[int, int, int, int]:
     return tuple(strides)  # type: ignore[return-value]
 
 
-def flash_attn_forward(
+def _flash_attn_forward(
     q: th.Tensor,
     k: th.Tensor,
     v: th.Tensor,
@@ -733,7 +733,7 @@ def flash_attn_forward(
     return out, lse
 
 
-def flash_attn_backward(
+def _flash_attn_backward(
     dout: th.Tensor,
     q: th.Tensor,
     k: th.Tensor,
@@ -941,7 +941,7 @@ def _attention_fwd(
     sm_scale: float,
 ) -> tuple[th.Tensor, th.Tensor]:
     """Triton flash-attention forward (out, lse).  Registered as a custom op."""
-    return flash_attn_forward(q, k, v, bias=bias, mask=mask, sm_scale=sm_scale)
+    return _flash_attn_forward(q, k, v, bias=bias, mask=mask, sm_scale=sm_scale)
 
 
 @_attention_fwd.register_fake
@@ -974,7 +974,7 @@ def _attention_forward_bwd(
     sm_scale: float,
 ) -> tuple[th.Tensor, th.Tensor, th.Tensor, th.Tensor]:
     """Triton flash-attention backward. Registered as a custom op."""
-    return flash_attn_backward(
+    return _flash_attn_backward(
         dout, q, k, v, out, lse, bias=bias, mask=mask, sm_scale=sm_scale
     )
 

@@ -1,13 +1,15 @@
 import jaxtyping as jt
 import torch as th
+import torch.library
 import triton
 import triton.language as tl
+from torch.nn.functional import silu
 
 
 def _next_power_of_2(x: int) -> int:
     return 1 << (x - 1).bit_length()
 
-# Configs
+
 def _swiglu_configs():
     return [
         triton.Config({"BLOCK_M": BM, "BLOCK_D": BD}, num_stages=s, num_warps=w)
@@ -18,7 +20,6 @@ def _swiglu_configs():
     ]
 
 
-# Triton Kernels
 @triton.autotune(configs=_swiglu_configs(), key=["BUCKET_M", "D"])
 @triton.jit
 def _swiglu_fwd_kernel(
@@ -30,8 +31,8 @@ def _swiglu_fwd_kernel(
     stride_od,
     M,
     D,
-    inner_factor: tl.constexpr,  # Should be fixed by SwiGLU module
-    inv_outer_factor: tl.constexpr,  # Should be fixed by SwiGLU module
+    inner_factor: tl.constexpr,
+    inv_outer_factor: tl.constexpr,
     BLOCK_M: tl.constexpr,
     BLOCK_D: tl.constexpr,
     BUCKET_M: tl.constexpr,
@@ -41,7 +42,6 @@ def _swiglu_fwd_kernel(
     offs_d = pid_d * BLOCK_D + tl.arange(0, BLOCK_D)
     mask = (offs_m[:, None] < M) & (offs_d[None, :] < D)
 
-    # x1 is 'x', x2 is 'gate'
     x1_ptrs = x_ptr + offs_m[:, None] * stride_xm + offs_d[None, :] * stride_xd
     x2_ptrs = x_ptr + offs_m[:, None] * stride_xm + (D + offs_d[None, :]) * stride_xd
     out_ptrs = out_ptr + offs_m[:, None] * stride_om + offs_d[None, :] * stride_od
@@ -49,7 +49,6 @@ def _swiglu_fwd_kernel(
     x1 = tl.load(x1_ptrs, mask=mask, other=0.0).to(tl.float32)
     x2 = tl.load(x2_ptrs, mask=mask, other=0.0).to(tl.float32)
 
-    # O = x * silu(inner_factor * gate) * (1 / outer_factor)
     z = x2 * inner_factor
     sig = tl.sigmoid(z)
     silu_val = z * sig
@@ -70,8 +69,8 @@ def _swiglu_bwd_kernel(
     stride_doutd,
     M,
     D,
-    inner_factor: tl.constexpr,  # Should be fixed by SwiGLU module
-    inv_outer_factor: tl.constexpr,  # Should be fixed by SwiGLU module
+    inner_factor: tl.constexpr,
+    inv_outer_factor: tl.constexpr,
     BLOCK_M: tl.constexpr,
     BLOCK_D: tl.constexpr,
     BUCKET_M: tl.constexpr,
@@ -86,7 +85,6 @@ def _swiglu_bwd_kernel(
     dout_ptrs = (
         dout_ptr + offs_m[:, None] * stride_doutm + offs_d[None, :] * stride_doutd
     )
-
     dx1_ptrs = dx_ptr + offs_m[:, None] * stride_xm + offs_d[None, :] * stride_xd
     dx2_ptrs = dx_ptr + offs_m[:, None] * stride_xm + (D + offs_d[None, :]) * stride_xd
 
@@ -94,15 +92,11 @@ def _swiglu_bwd_kernel(
     x2 = tl.load(x2_ptrs, mask=mask, other=0.0).to(tl.float32)
     dout = tl.load(dout_ptrs, mask=mask, other=0.0).to(tl.float32)
 
-    # Recompute forward pass intermediates
     z = x2 * inner_factor
     sig = tl.sigmoid(z)
     silu_val = z * sig
 
-    # Gradient w.r.t 'x' (first chunk)
     dx1 = dout * silu_val * inv_outer_factor
-
-    # Gradient w.r.t 'gate' (second chunk)
     dsilu_dz = sig * (1.0 + z * (1.0 - sig))
     dx2 = dout * (x1 * inner_factor * inv_outer_factor) * dsilu_dz
 
@@ -110,88 +104,126 @@ def _swiglu_bwd_kernel(
     tl.store(dx2_ptrs, dx2.to(dx_ptr.dtype.element_ty), mask=mask)
 
 
-# Pytorch Function
-class FusedSwiGLUFunction(th.autograd.Function):
-    @staticmethod
-    def forward(ctx, x, inner_factor: float, outer_factor: float):
-        x = x.contiguous()
-        original_shape = x.shape
-        if original_shape[-1] % 2 == 1:
-            raise ValueError(
-                f"Dimension must be even for SwiGLU activation, but received {original_shape[-1]}"
-            )
-        D = original_shape[-1] // 2
-        M = x.numel() // original_shape[-1]
-
-        x_2d = x.view(M, 2 * D)
-        out_2d = th.empty((M, D), device=x.device, dtype=x.dtype)
-
-        # Precompute the inverse of outer_factor so the GPU does multiplication instead of division
-        inv_outer_factor = 1.0 / outer_factor
-
-        grid = lambda meta: (
-            triton.cdiv(M, meta["BLOCK_M"]),
-            triton.cdiv(D, meta["BLOCK_D"]),
-        )
-
-        _swiglu_fwd_kernel[grid](
-            x_2d,
-            out_2d,
-            x_2d.stride(0),
-            x_2d.stride(1),
-            out_2d.stride(0),
-            out_2d.stride(1),
-            M,
-            D,
-            inner_factor,
-            inv_outer_factor,
-            BUCKET_M=_next_power_of_2(M),
-        )
-
-        ctx.save_for_backward(x)
-        ctx.inner_factor = inner_factor
-        ctx.inv_outer_factor = inv_outer_factor
-        ctx.original_shape = original_shape
-        return out_2d.view(*original_shape[:-1], D)
-
-    @staticmethod
-    @th.autograd.function.once_differentiable
-    def backward(ctx, dout):
-        (x,) = ctx.saved_tensors
-        dout = dout.contiguous()
-        original_shape = ctx.original_shape
-        D = original_shape[-1] // 2
-        M = x.numel() // original_shape[-1]
-
-        x_2d = x.view(M, 2 * D)
-        dout_2d = dout.view(M, D)
-        dx_2d = th.empty_like(x_2d)
-
-        grid = lambda meta: (
-            triton.cdiv(M, meta["BLOCK_M"]),
-            triton.cdiv(D, meta["BLOCK_D"]),
-        )
-
-        _swiglu_bwd_kernel[grid](
-            x_2d,
-            dout_2d,
-            dx_2d,
-            x_2d.stride(0),
-            x_2d.stride(1),
-            dout_2d.stride(0),
-            dout_2d.stride(1),
-            M,
-            D,
-            ctx.inner_factor,
-            ctx.inv_outer_factor,
-            BUCKET_M=_next_power_of_2(M),
-        )
-
-        return dx_2d.view(original_shape), None, None
+@th.library.triton_op("ml_utils::swiglu_fwd", mutates_args=())
+def _swiglu_fwd(
+    x: th.Tensor, inner_factor: float, inv_outer_factor: float
+) -> th.Tensor:
+    original_shape = x.shape
+    D = original_shape[-1] // 2
+    M = x.numel() // original_shape[-1]
+    x_2d = x.view(M, 2 * D)
+    out_2d = th.empty((M, D), device=x.device, dtype=x.dtype)
+    grid = lambda meta: (
+        triton.cdiv(M, meta["BLOCK_M"]),
+        triton.cdiv(D, meta["BLOCK_D"]),
+    )
+    th.library.wrap_triton(_swiglu_fwd_kernel)[grid](
+        x_2d,
+        out_2d,
+        x_2d.stride(0),
+        x_2d.stride(1),
+        out_2d.stride(0),
+        out_2d.stride(1),
+        M,
+        D,
+        inner_factor,
+        inv_outer_factor,
+        BUCKET_M=_next_power_of_2(M),
+    )
+    return out_2d.view(*original_shape[:-1], D)
 
 
-# Pytorch API
+@th.library.triton_op("ml_utils::swiglu_bwd", mutates_args=())
+def _swiglu_bwd(
+    x: th.Tensor, dout: th.Tensor, inner_factor: float, inv_outer_factor: float
+) -> th.Tensor:
+    original_shape = x.shape
+    D = original_shape[-1] // 2
+    M = x.numel() // original_shape[-1]
+    x_2d = x.view(M, 2 * D)
+    dout_2d = dout.contiguous().view(M, D)
+    dx_2d = th.empty_like(x_2d)
+    grid = lambda meta: (
+        triton.cdiv(M, meta["BLOCK_M"]),
+        triton.cdiv(D, meta["BLOCK_D"]),
+    )
+    th.library.wrap_triton(_swiglu_bwd_kernel)[grid](
+        x_2d,
+        dout_2d,
+        dx_2d,
+        x_2d.stride(0),
+        x_2d.stride(1),
+        dout_2d.stride(0),
+        dout_2d.stride(1),
+        M,
+        D,
+        inner_factor,
+        inv_outer_factor,
+        BUCKET_M=_next_power_of_2(M),
+    )
+    return dx_2d.view(original_shape)
+
+
+@_swiglu_fwd.register_fake
+def _swiglu_fwd_fake(
+    x: th.Tensor, inner_factor: float, inv_outer_factor: float
+) -> th.Tensor:
+    return x.new_empty(*x.shape[:-1], x.shape[-1] // 2)
+
+
+@_swiglu_bwd.register_fake
+def _swiglu_bwd_fake(
+    x: th.Tensor, dout: th.Tensor, inner_factor: float, inv_outer_factor: float
+) -> th.Tensor:
+    return th.empty_like(x)
+
+
+def _setup_context(ctx, inputs: tuple, output: th.Tensor) -> None:
+    x, inner_factor, inv_outer_factor = inputs
+    ctx.save_for_backward(x)
+    ctx.inner_factor = inner_factor
+    ctx.inv_outer_factor = inv_outer_factor
+
+
+def _swiglu_bwd_(
+    ctx: th.autograd.function.FunctionCtx,
+    grad_out: th.Tensor,
+) -> th.Tensor:
+    saved = ctx.saved_tensors
+    x = saved[0]
+    inner_factor = ctx.inner_factor
+    inv_outer_factor = ctx.inv_outer_factor
+    return _swiglu_bwd(x, grad_out, inner_factor, inv_outer_factor), None, None
+
+
+_swiglu_fwd.register_autograd(
+    _swiglu_bwd_,
+    setup_context=_setup_context,
+)
+
+
 def triton_swiglu(
+    tensor: jt.Float[th.Tensor, "... in_features"],
+    inner_factor: float = 1.0,
+    outer_factor: float = 1.0,
+) -> jt.Float[th.Tensor, "... in_features // 2"]:
+    """SwiGLU activation function backed by a fused Triton kernel.
+
+    Registered via torch.library.triton_op so it is fully transparent to
+    torch.compile (no fallback to the math backend needed).
+    """
+    return _swiglu_fwd(tensor.contiguous(), inner_factor, 1.0 / outer_factor)
+
+
+@_swiglu_fwd.register_kernel("cpu")
+def _(
+    tensor: th.Tensor, inner_factor: float = 1.0, outer_factor: float = 1.0
+) -> th.Tensor:
+    x, gate = tensor.chunk(2, dim=-1)
+    return x * silu(inner_factor * gate) / outer_factor
+
+
+def math_swiglu(
     tensor: jt.Float[th.Tensor, "... in_features"],
     inner_factor: float = 1.0,
     outer_factor: float = 1.0,
@@ -213,4 +245,23 @@ def triton_swiglu(
     Returns:
         Output tensor of shape (..., in_features // 2)
     """
-    return FusedSwiGLUFunction.apply(tensor, inner_factor, outer_factor)
+    x, gate = tensor.chunk(2, dim=-1)
+    return x * silu(inner_factor * gate) / outer_factor
+
+
+def gated_linear_unit(
+    tensor: jt.Float[th.Tensor, "... in_features"],
+):
+    """GLU activation function.
+
+    Applies the GLU activation function to the input tensor.
+    The input tensor is split into two halves along the last dimension.
+
+    Args:
+        tensor (jt.Float[th.Tensor, "... in_features"]): Input tensor of shape (..., in_features)
+
+    Returns:
+        jt.Float[th.Tensor, "... in_features // 2"]: Output tensor of shape (..., in_features // 2)
+    """
+    x, gate = tensor.chunk(2, dim=-1)
+    return x * th.sigmoid(gate)
