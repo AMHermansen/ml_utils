@@ -159,10 +159,18 @@ class PairFormerBlock(nn.Module):
             in_features=single_features,
             config=config.single_mlp_config,
         )
-        self._pre_single_attention_single_norm = instantiate_norm_layer(self._config.norm_type, single_features)
-        self._pre_single_attention_pair_norm = instantiate_norm_layer(self._config.norm_type, pair_features)
-        self._pre_single_mlp_norm = instantiate_norm_layer(self._config.norm_type, single_features)
-        self._pre_pair_mlp_norm = instantiate_norm_layer(self._config.norm_type, pair_features)
+        self._pre_single_attention_single_norm = instantiate_norm_layer(
+            self._config.norm_type, single_features
+        )
+        self._pre_single_attention_pair_norm = instantiate_norm_layer(
+            self._config.norm_type, pair_features
+        )
+        self._pre_single_mlp_norm = instantiate_norm_layer(
+            self._config.norm_type, single_features
+        )
+        self._pre_pair_mlp_norm = instantiate_norm_layer(
+            self._config.norm_type, pair_features
+        )
 
     def forward(
         self,

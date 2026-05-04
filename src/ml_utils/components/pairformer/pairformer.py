@@ -116,8 +116,7 @@ class PairFormer(nn.Module):
     @property
     def attention_bias_mode(self) -> AttentionBiasMode:
         if not all(
-            block.attention_bias_mode
-            == self._blocks[0].attention_bias_mode
+            block.attention_bias_mode == self._blocks[0].attention_bias_mode
             for block in self._blocks
         ):
             self._logger.warning("Ambiguous attention backend")

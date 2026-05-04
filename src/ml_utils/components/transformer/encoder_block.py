@@ -165,7 +165,6 @@ class TransformerEncoderBlock(BaseComponent):
     def swiglu_backend(self, backend: SwiGLUBackends) -> None:
         self._feed_forward.swiglu_backend = backend
 
-
     @property
     @override
     def in_features(self) -> int:
