@@ -1,16 +1,16 @@
-"""Flash Attention 2: Triton implementation with per-head additive bias.
+"""Flash Attention 2: Triton implementation with per-head additive bias and mask.
 
 Formula
     A[b, h, i, j] = Q[b,i,h,:] * K[b,j,h,:] / sqrt(d) + Bias[b, h, i, j]
-    O[b, i, h, :] = softmax_j(A[b, h, i, :]) · V[b, j, h, :]
+    O[b, i, h, :] = softmax_j(A[b, h, i, j], where Mask[b, h, i, j]) · V[b, j, h, :]
 
+Mask and bias are applied independently inside the Triton kernels — no pre-fusion
+into the bias is performed.  Masked positions (Mask == False) receive −inf so
+their softmax weight is exactly 0.  No gradient flows through masked positions.
 
-The boolean mask is NOT a separate concept inside the kernel.  Instead it is
-fused into the bias on the Python side before the kernel is launched:
-
-    fused_bias[b, h, i, j] = bias[b, h, i, j], where mask[..., i, j] is True
-    fused_bias[b, h, i, j] = −inf, where mask[..., i, j] is False
-
+The op is registered with torch.library under "flash_attn_bias::attention_fwd" so
+that torch.compile can trace shapes and dispatch correctly.  The public entry point
+is `bias_flash_attention`.
 
 References:
     https://triton-lang.org/main/getting-started/tutorials/06-fused-attention.html
@@ -21,10 +21,12 @@ import math
 import torch as th
 import triton
 import triton.language as tl
-from torch.autograd.function import once_differentiable
 
 LN2_REC = tl.constexpr(1.4426950408889634)
 LN2 = tl.constexpr(0.6931471805599453)
+
+
+# ── Autotune helpers ────────────────────────────────────────────────────────
 
 
 def _fwd_configs():
@@ -66,7 +68,9 @@ def _prune_configs(configs, named_args, **kwargs):
     return safe or [min(configs, key=_est)]
 
 
-# Triton Kernels
+# ── Triton Kernels ──────────────────────────────────────────────────────────
+
+
 @triton.autotune(
     configs=_fwd_configs(),
     key=["BUCKET_Q", "BUCKET_K", "BLOCK_D"],
@@ -78,6 +82,7 @@ def _attn_fwd(
     K,
     V,
     B,
+    Mask,
     Out,
     Lse,
     stride_qb,
@@ -96,6 +101,10 @@ def _attn_fwd(
     stride_bh,
     stride_bm,
     stride_bn,
+    stride_mb,
+    stride_mh,
+    stride_mm,
+    stride_mn,
     stride_ob,
     stride_om,
     stride_oh,
@@ -106,6 +115,7 @@ def _attn_fwd(
     N_CTX_K,
     qk_scale,
     HAS_BIAS: tl.constexpr,
+    HAS_MASK: tl.constexpr,
     BLOCK_M: tl.constexpr,
     BLOCK_N: tl.constexpr,
     BLOCK_D: tl.constexpr,
@@ -113,12 +123,9 @@ def _attn_fwd(
     BUCKET_K: tl.constexpr,
 ):
     full_pid = tl.program_id(0)
-
     num_pid_m = tl.cdiv(N_CTX_Q, BLOCK_M)
-
     pid_m = full_pid % num_pid_m
     pid_bh = full_pid // num_pid_m
-
     off_b, off_h = pid_bh // H, pid_bh % H
 
     Q += off_b * stride_qb + off_h * stride_qh
@@ -127,6 +134,8 @@ def _attn_fwd(
     Out += off_b * stride_ob + off_h * stride_oh
     if HAS_BIAS:
         B += off_b * stride_bb + off_h * stride_bh
+    if HAS_MASK:
+        Mask += off_b * stride_mb + off_h * stride_mh
 
     offs_m = pid_m * BLOCK_M + tl.arange(0, BLOCK_M)
     offs_d = tl.arange(0, BLOCK_D)
@@ -162,7 +171,20 @@ def _attn_fwd(
         else:
             qk = qk * qk_scale
 
+        # Sequence-length padding: positions past N_CTX_K attend to nothing.
         qk = tl.where(kv_mask[None, :], qk, float("-inf"))
+
+        # Caller-supplied boolean mask (True = attend, False = ignore).
+        # Loaded as uint8; zero means masked, any nonzero means attend.
+        # `other=1` keeps out-of-bounds positions at "attend" so the
+        # padding mask above remains the sole -inf source there.
+        if HAS_MASK:
+            mask_val = tl.load(
+                Mask + offs_m[:, None] * stride_mm + offs_n[None, :] * stride_mn,
+                mask=(offs_m[:, None] < N_CTX_Q) & kv_mask[None, :],
+                other=1,
+            )
+            qk = tl.where(mask_val != 0, qk, float("-inf"))
 
         m_ij = tl.maximum(m_i, tl.max(qk, 1))
         safe_m = tl.where(m_ij == float("-inf"), tl.zeros_like(m_ij), m_ij)
@@ -210,12 +232,9 @@ def _attn_bwd_preprocess(
     BLOCK_D: tl.constexpr,
 ):
     full_pid = tl.program_id(0)
-
     num_pid_m = tl.cdiv(N_CTX_Q, BLOCK_M)
-
     pid_m = full_pid % num_pid_m
     pid_bh = full_pid // num_pid_m
-
     off_b, off_h = pid_bh // H, pid_bh % H
     offs_m = pid_m * BLOCK_M + tl.arange(0, BLOCK_M)
     offs_d = tl.arange(0, BLOCK_D)
@@ -253,6 +272,7 @@ def _attn_bwd_dkdv(
     K,
     V,
     B,
+    Mask,
     Lse,
     dO,
     dK,
@@ -275,6 +295,10 @@ def _attn_bwd_dkdv(
     stride_bh,
     stride_bm,
     stride_bn,
+    stride_mb,
+    stride_mh,
+    stride_mm,
+    stride_mn,
     stride_dob,
     stride_dom,
     stride_doh,
@@ -297,17 +321,16 @@ def _attn_bwd_dkdv(
     N_CTX_K,
     qk_scale,
     HAS_BIAS: tl.constexpr,
+    HAS_MASK: tl.constexpr,
     BIAS_REQUIRES_ATOMIC: tl.constexpr,
     BLOCK_M: tl.constexpr,
     BLOCK_N: tl.constexpr,
     BLOCK_D: tl.constexpr,
     BUCKET_Q: tl.constexpr,
     BUCKET_K: tl.constexpr,
-
 ):
     full_pid = tl.program_id(0)
     num_pid_n = tl.cdiv(N_CTX_K, BLOCK_N)
-
     pid_n = full_pid % num_pid_n
     pid_bh = full_pid // num_pid_n
 
@@ -324,6 +347,8 @@ def _attn_bwd_dkdv(
     if HAS_BIAS:
         B += off_b * stride_bb + off_h * stride_bh
         dB += off_b * stride_dbb + off_h * stride_dbh
+    if HAS_MASK:
+        Mask += off_b * stride_mb + off_h * stride_mh
 
     offs_n = start_n + tl.arange(0, BLOCK_N)
     offs_d = tl.arange(0, BLOCK_D)
@@ -372,7 +397,18 @@ def _attn_bwd_dkdv(
             qk = qk * qk_scale + b * LN2_REC
         else:
             qk = qk * qk_scale
+
         qk = tl.where(kv_mask[None, :], qk, float("-inf"))
+
+        # Re-apply attention mask to correctly reconstruct softmax weights.
+        if HAS_MASK:
+            mask_val = tl.load(
+                Mask + offs_m[:, None] * stride_mm + offs_n[None, :] * stride_mn,
+                mask=valid,
+                other=1,
+            )
+            qk = tl.where(mask_val != 0, qk, float("-inf"))
+
         p = tl.where(
             lse[:, None] == float("-inf"), 0.0, tl.math.exp2(qk - lse[:, None])
         )
@@ -415,6 +451,7 @@ def _attn_bwd_dq(
     K,
     V,
     B,
+    Mask,
     Lse,
     dO,
     dQ,
@@ -435,6 +472,10 @@ def _attn_bwd_dq(
     stride_bh,
     stride_bm,
     stride_bn,
+    stride_mb,
+    stride_mh,
+    stride_mm,
+    stride_mn,
     stride_dob,
     stride_dom,
     stride_doh,
@@ -449,6 +490,7 @@ def _attn_bwd_dq(
     N_CTX_K,
     qk_scale,
     HAS_BIAS: tl.constexpr,
+    HAS_MASK: tl.constexpr,
     BLOCK_M: tl.constexpr,
     BLOCK_N: tl.constexpr,
     BLOCK_D: tl.constexpr,
@@ -457,7 +499,6 @@ def _attn_bwd_dq(
 ):
     full_pid = tl.program_id(0)
     num_pid_m = tl.cdiv(N_CTX_Q, BLOCK_M)
-
     pid_m = full_pid % num_pid_m
     pid_bh = full_pid // num_pid_m
 
@@ -472,6 +513,8 @@ def _attn_bwd_dq(
     dQ += off_b * stride_dqb + off_h * stride_dqh
     if HAS_BIAS:
         B += off_b * stride_bb + off_h * stride_bh
+    if HAS_MASK:
+        Mask += off_b * stride_mb + off_h * stride_mh
 
     offs_m = start_m + tl.arange(0, BLOCK_M)
     offs_d = tl.arange(0, BLOCK_D)
@@ -522,6 +565,15 @@ def _attn_bwd_dq(
 
         qk = tl.where(kv_mask[None, :], qk, float("-inf"))
 
+        # Re-apply attention mask to correctly reconstruct softmax weights.
+        if HAS_MASK:
+            mask_val = tl.load(
+                Mask + offs_m[:, None] * stride_mm + offs_n[None, :] * stride_mn,
+                mask=valid,
+                other=1,
+            )
+            qk = tl.where(mask_val != 0, qk, float("-inf"))
+
         p = tl.where(
             lse[:, None] == float("-inf"), 0.0, tl.math.exp2(qk - lse[:, None])
         )
@@ -537,102 +589,110 @@ def _attn_bwd_dq(
     )
 
 
-# Python helpers
+# Helpers
 def _next_power_of_2(x: int) -> int:
     return 1 << (x - 1).bit_length()
 
-def _next_power_of_2_above_value(x: int, value=16) -> int:
+
+def _next_power_of_2_above_value(x: int, value: int = 16) -> int:
     return max(_next_power_of_2(x), value)
 
 
-def _prepare_mask(
-    mask: th.Tensor, batch: int, heads: int, seq_q: int, seq_k: int
-) -> th.Tensor:
+def _to_4d_mask(mask: th.Tensor, batch: int, heads: int) -> th.Tensor:
+    """Normalize a boolean mask to shape (B_or_1, H_or_1, Sq, Sk).
+
+    Accepts 2-D (Sq, Sk), 3-D (B, Sq, Sk), or 4-D (B, H, Sq, Sk) inputs and
+    validates batch / head broadcast dimensions.
+    """
     if mask.dtype != th.bool:
         raise TypeError(f"mask must be bool, got {mask.dtype}")
-    if mask.dim() == 3:  # (B, Lq, Lk)
-        mask = mask.unsqueeze(1)
-    elif mask.dim() == 2:
+    if mask.dim() == 2:
         mask = mask.unsqueeze(0).unsqueeze(0)
-    mb, mh, msq, msk = mask.shape
-    if msq != seq_q or msk != seq_k:
-        raise ValueError(
-            f"mask spatial dims ({msq}, {msk}) must match seq_q={seq_q}, seq_k={seq_k}"
-        )
+    elif mask.dim() == 3:
+        mask = mask.unsqueeze(1)
+    elif mask.dim() != 4:
+        raise ValueError(f"mask must be 2-D, 3-D, or 4-D, got {mask.dim()}-D")
+    mb, mh = mask.shape[0], mask.shape[1]
     if mb not in (1, batch) or mh not in (1, heads):
         raise ValueError(
-            f"mask shape {mask.shape} incompatible with batch={batch}, heads={heads}"
+            f"mask shape {mask.shape} is incompatible with batch={batch}, heads={heads}"
         )
     return mask
 
 
-def _fuse_mask_into_bias(
-    bias: th.Tensor | None,
-    mask: th.Tensor,
-    batch: int,
-    heads: int,
-    seq_q: int,
-    seq_k: int,
-    dtype: th.dtype,
-    device: th.device,
-) -> th.Tensor:
-    mask_prepared = _prepare_mask(mask, batch, heads, seq_q, seq_k)
-    if bias is None:
-        fused = th.zeros(
-            batch, 1, seq_q, seq_k, dtype=dtype, device=device
-        ).masked_fill(~mask_prepared, float("-inf"))
-    else:
-        fused = bias.masked_fill(~mask_prepared, float("-inf"))
-    return fused
-
-
-def _get_bias_strides(bias):
+def _get_bias_strides(bias: th.Tensor | None) -> tuple[int, int, int, int]:
+    """Return strides for the bias tensor, zeroing broadcast dimensions."""
     if bias is None:
         return (0, 0, 0, 0)
-
-    strides = list(bias.stride())  # Want inplace modifications
-    shape = bias.shape
-    assert len(strides) == 4, "bias must be 4 dimensions (B, H, Sq, Sk)"
-    for i in range(4):
-        if shape[i] == 1:
+    strides = list(bias.stride())
+    for i, s in enumerate(bias.shape):
+        if s == 1:
             strides[i] = 0
-    return tuple(strides)  # convert back to tuple
+    return tuple(strides)  # type: ignore[return-value]
 
 
-# Forward python functional
+def _get_mask_strides(mask: th.Tensor | None) -> tuple[int, int, int, int]:
+    """Return strides for the mask tensor, zeroing broadcast dimensions."""
+    if mask is None:
+        return (0, 0, 0, 0)
+    strides = list(mask.stride())
+    for i, s in enumerate(mask.shape):
+        if s == 1:
+            strides[i] = 0
+    return tuple(strides)  # type: ignore[return-value]
+
+
 def flash_attn_forward(
     q: th.Tensor,
     k: th.Tensor,
     v: th.Tensor,
     bias: th.Tensor | None,
-    sm_scale: float | None,
-):
+    mask: th.Tensor | None,
+    sm_scale: float,
+) -> tuple[th.Tensor, th.Tensor]:
+    """Run the Triton forward kernel, returning (output, log-sum-exp)."""
     b, sq, h, d = q.shape
     sk = k.shape[1]
-    if sm_scale is None:
-        sm_scale = 1.0 / math.sqrt(d)
     if d < 16:
         raise ValueError("head dim must be ≥ 16")
-
-    qk_scale = sm_scale * LN2_REC
     BLOCK_D = _next_power_of_2(d)
     if d != BLOCK_D:
         raise ValueError(f"head dim must be a power of 2, got {d}")
 
-    out = th.empty_like(q)
-    lse = th.empty((b * h, sq), dtype=th.float32, device=q.device)
+    # Prepare mask to 4-D with correct broadcast strides.
+    if mask is not None:
+        mask = _to_4d_mask(mask, b, h)
+        # Triton loads uint8; ensure contiguous bool storage.
+        mask = mask.contiguous()
 
-    sb, sbh, sbm, sbn = _get_bias_strides(bias)
+    qk_scale = sm_scale * LN2_REC
+
+    out = th.empty_like(q, memory_format=th.contiguous_format)
+    lse = th.empty(
+        (b * h, sq),
+        dtype=th.float32,
+        device=q.device,
+        memory_format=th.contiguous_format,
+    )
+
+    sbb, sbh, sbm, sbn = _get_bias_strides(bias)
+    smb, smh, smm, smn = _get_mask_strides(mask)
 
     bucket_q = _next_power_of_2_above_value(sq)
     bucket_k = _next_power_of_2_above_value(sk)
+
+    # Pass a dummy pointer when a tensor is absent; the constexpr HAS_* flag
+    # prevents the kernel from ever dereferencing it.
+    _bias_ptr = bias if bias is not None else q
+    _mask_ptr = mask if mask is not None else q
 
     grid = lambda args: (triton.cdiv(sq, args["BLOCK_M"]) * b * h,)
     _attn_fwd[grid](
         q,
         k,
         v,
-        bias if bias is not None else q,
+        _bias_ptr,
+        _mask_ptr,
         out,
         lse,
         q.stride(0),
@@ -647,10 +707,14 @@ def flash_attn_forward(
         v.stride(1),
         v.stride(2),
         v.stride(3),
-        sb,
+        sbb,
         sbh,
         sbm,
         sbn,
+        smb,
+        smh,
+        smm,
+        smn,
         out.stride(0),
         out.stride(1),
         out.stride(2),
@@ -661,6 +725,7 @@ def flash_attn_forward(
         sk,
         qk_scale,
         HAS_BIAS=bias is not None,
+        HAS_MASK=mask is not None,
         BLOCK_D=BLOCK_D,
         BUCKET_Q=bucket_q,
         BUCKET_K=bucket_k,
@@ -668,7 +733,6 @@ def flash_attn_forward(
     return out, lse
 
 
-# Backward python function
 def flash_attn_backward(
     dout: th.Tensor,
     q: th.Tensor,
@@ -677,26 +741,28 @@ def flash_attn_backward(
     out: th.Tensor,
     lse: th.Tensor,
     bias: th.Tensor | None,
-    sm_scale: float | None,
-):
+    mask: th.Tensor | None,
+    sm_scale: float,
+) -> tuple[th.Tensor, th.Tensor, th.Tensor, th.Tensor | None]:
+    """Run the Triton backward kernels, returning (dq, dk, dv, dbias)."""
     b, sq, h, d = q.shape
     sk = k.shape[1]
-    if sm_scale is None:
-        sm_scale = 1.0 / math.sqrt(d)
-
-    qk_scale = sm_scale * LN2_REC
     BLOCK_D = _next_power_of_2(d)
     if d != BLOCK_D:
         raise ValueError(f"head dim must be a power of 2, got {d}")
 
+    # Mask is already 4-D from the forward path; just ensure contiguous.
+    if mask is not None:
+        mask = _to_4d_mask(mask, b, h)
+    if not mask.is_contiguous():
+        mask = mask.contiguous()
+
+    qk_scale = sm_scale * LN2_REC
+
     dq = th.empty_like(q)
     dk = th.empty_like(k)
     dv = th.empty_like(v)
-    dbias = (
-        th.zeros(bias.shape, dtype=th.float32, device=bias.device)
-        if bias is not None
-        else None
-    )
+    dbias = th.zeros_like(bias, dtype=th.float32) if bias is not None else None
 
     bias_requires_atomic = False
     if bias is not None:
@@ -708,18 +774,22 @@ def flash_attn_backward(
         ):
             bias_requires_atomic = True
 
-    sb, sbh, sbm, sbn = _get_bias_strides(bias)
-    sdb, sdbh, sdbm, sdbn = _get_bias_strides(dbias)
-    _dbias_arg = (
+    sbb, sbh, sbm, sbn = _get_bias_strides(bias)
+    sdbb, sdbh, sdbm, sdbn = _get_bias_strides(dbias)
+    smb, smh, smm, smn = _get_mask_strides(mask)
+
+    _bias_ptr = bias if bias is not None else q
+    _dbias_ptr = (
         dbias if dbias is not None else th.empty(1, dtype=th.float32, device=dq.device)
-    )  # dummy arg to avoid None in kernel launch
+    )
+    _mask_ptr = mask if mask is not None else q
 
     bucket_q = _next_power_of_2_above_value(sq)
     bucket_k = _next_power_of_2_above_value(sk)
 
     BM_PRE = 64
     delta = th.empty_like(lse)
-    pre_grid = (triton.cdiv(sq, BM_PRE) * b * h, )
+    pre_grid = (triton.cdiv(sq, BM_PRE) * b * h,)
     _attn_bwd_preprocess[pre_grid](
         out,
         dout,
@@ -739,18 +809,18 @@ def flash_attn_backward(
         num_warps=4,
     )
 
-
     dkdv_grid = lambda args: (triton.cdiv(sk, args["BLOCK_N"]) * b * h,)
     _attn_bwd_dkdv[dkdv_grid](
         q,
         k,
         v,
-        bias if bias is not None else q,
+        _bias_ptr,
+        _mask_ptr,
         lse,
         dout,
         dk,
         dv,
-        _dbias_arg,
+        _dbias_ptr,
         delta,
         q.stride(0),
         q.stride(1),
@@ -764,10 +834,14 @@ def flash_attn_backward(
         v.stride(1),
         v.stride(2),
         v.stride(3),
-        sb,
+        sbb,
         sbh,
         sbm,
         sbn,
+        smb,
+        smh,
+        smm,
+        smn,
         dout.stride(0),
         dout.stride(1),
         dout.stride(2),
@@ -780,7 +854,7 @@ def flash_attn_backward(
         dv.stride(1),
         dv.stride(2),
         dv.stride(3),
-        sdb,
+        sdbb,
         sdbh,
         sdbm,
         sdbn,
@@ -790,6 +864,7 @@ def flash_attn_backward(
         sk,
         qk_scale,
         HAS_BIAS=bias is not None,
+        HAS_MASK=mask is not None,
         BIAS_REQUIRES_ATOMIC=bias_requires_atomic,
         BLOCK_D=BLOCK_D,
         BUCKET_Q=bucket_q,
@@ -801,7 +876,8 @@ def flash_attn_backward(
         q,
         k,
         v,
-        bias if bias is not None else q,
+        _bias_ptr,
+        _mask_ptr,
         lse,
         dout,
         dq,
@@ -818,10 +894,14 @@ def flash_attn_backward(
         v.stride(1),
         v.stride(2),
         v.stride(3),
-        sb,
+        sbb,
         sbh,
         sbm,
         sbn,
+        smb,
+        smh,
+        smm,
+        smn,
         dout.stride(0),
         dout.stride(1),
         dout.stride(2),
@@ -836,6 +916,7 @@ def flash_attn_backward(
         sk,
         qk_scale,
         HAS_BIAS=bias is not None,
+        HAS_MASK=mask is not None,
         BLOCK_D=BLOCK_D,
         BUCKET_Q=bucket_q,
         BUCKET_K=bucket_k,
@@ -844,63 +925,156 @@ def flash_attn_backward(
     dq = dq[..., :d]
     dk = dk[..., :d]
     dv = dv[..., :d]
+    if dbias is not None:
+        dbias = dbias.to(bias.dtype)
     return dq, dk, dv, dbias
 
 
-# Pytorch API
-class FlashAttentionFunc(th.autograd.Function):
-    @staticmethod
-    def forward(ctx, q, k, v, bias, mask, sm_scale):
-        b, sq, h, d = q.shape
-        sk = k.shape[1]
-        had_bias = bias is not None
-        fused_bias = (
-            _fuse_mask_into_bias(
-                bias, mask, b, h, sq, sk, dtype=q.dtype, device=q.device
-            )
-            if mask is not None
-            else bias
-        )
-
-        out, lse = flash_attn_forward(q, k, v, bias=fused_bias, sm_scale=sm_scale)
-
-        ctx.save_for_backward(
-            q,
-            k,
-            v,
-            out,
-            lse,
-            fused_bias,
-        )
-        ctx.had_bias = had_bias
-        ctx.sm_scale = sm_scale
-        ctx.bias_shape = bias.shape if had_bias else None
-        return out
-
-    @staticmethod
-    @once_differentiable
-    def backward(ctx, dout):
-        q, k, v, out, lse, fused_bias = ctx.saved_tensors
-        dq, dk, dv, dbias = flash_attn_backward(
-            dout.contiguous(),
-            q,
-            k,
-            v,
-            out,
-            lse,
-            bias=fused_bias,
-            sm_scale=ctx.sm_scale,
-        )
-        if ctx.had_bias and dbias is not None:
-            for dim, (grad_size, target_size) in enumerate(
-                zip(dbias.shape, ctx.bias_shape)
-            ):
-                if target_size == 1 and grad_size > 1:
-                    dbias = dbias.sum(dim=dim, keepdim=True)
-        return dq, dk, dv, dbias if ctx.had_bias else None, None, None
+# Torch library registration
+@th.library.custom_op("ml_utils::bias_attention_fwd", mutates_args=())
+def _attention_fwd(
+    q: th.Tensor,
+    k: th.Tensor,
+    v: th.Tensor,
+    bias: th.Tensor | None,
+    mask: th.Tensor | None,
+    sm_scale: float,
+) -> tuple[th.Tensor, th.Tensor]:
+    """Triton flash-attention forward (out, lse).  Registered as a custom op."""
+    return flash_attn_forward(q, k, v, bias=bias, mask=mask, sm_scale=sm_scale)
 
 
-# Python API
+@_attention_fwd.register_fake
+def _attention_fwd_fake(
+    q: th.Tensor,
+    k: th.Tensor,
+    v: th.Tensor,
+    bias: th.Tensor | None,
+    mask: th.Tensor | None,
+    sm_scale: float,
+) -> tuple[th.Tensor, th.Tensor]:
+    """Shape/dtype inference for torch.compile tracing."""
+    b, sq, h, _ = q.shape
+    return (
+        th.empty_like(q, memory_format=th.contiguous_format),
+        th.empty((b * h, sq), dtype=th.float32, device=q.device),
+    )
+
+
+@th.library.custom_op("ml_utils::bias_attention_bwd", mutates_args=())
+def _attention_forward_bwd(
+    dout: th.Tensor,
+    q: th.Tensor,
+    k: th.Tensor,
+    v: th.Tensor,
+    out: th.Tensor,
+    lse: th.Tensor,
+    bias: th.Tensor | None,
+    mask: th.Tensor | None,
+    sm_scale: float,
+) -> tuple[th.Tensor, th.Tensor, th.Tensor, th.Tensor]:
+    """Triton flash-attention backward. Registered as a custom op."""
+    return flash_attn_backward(
+        dout, q, k, v, out, lse, bias=bias, mask=mask, sm_scale=sm_scale
+    )
+
+
+@_attention_forward_bwd.register_fake
+def _attention_forward_bwd_fake(
+    dout: th.Tensor,
+    q: th.Tensor,
+    k: th.Tensor,
+    v: th.Tensor,
+    out: th.Tensor,
+    lse: th.Tensor,
+    bias: th.Tensor | None,
+    mask: th.Tensor | None,
+    sm_scale: float,
+) -> tuple[th.Tensor, th.Tensor, th.Tensor, th.Tensor]:
+    """Fake tracking for the backward pass during torch.compile."""
+    dq = th.empty_like(q)
+    dk = th.empty_like(k)
+    dv = th.empty_like(v)
+    if bias is not None:
+        dbias = th.empty_like(bias)
+    else:
+        dbias = th.empty(0, dtype=q.dtype, device=q.device)
+    return dq, dk, dv, dbias
+
+
+def _attention_fwd_setup_context(
+    ctx: th.autograd.function.FunctionCtx,
+    inputs: tuple,
+    output: tuple[th.Tensor, th.Tensor],
+) -> None:
+    """Save tensors required for the backward pass."""
+    q, k, v, bias, mask, sm_scale = inputs
+    out, lse = output
+
+    # save_for_backward cannot hold None; pack optional tensors at the tail.
+    tensors_to_save: list = [q, k, v, out, lse]
+    if bias is not None:
+        tensors_to_save.append(bias)
+    if mask is not None:
+        # mask is already 4-D and contiguous after flash_attn_forward.
+        tensors_to_save.append(mask)
+
+    ctx.save_for_backward(*tensors_to_save)
+    ctx.sm_scale = sm_scale
+    ctx.had_bias = bias is not None
+    ctx.had_mask = mask is not None
+    ctx.bias_shape = bias.shape if bias is not None else None
+
+
+def _attention_bwd(
+    ctx: th.autograd.function.FunctionCtx,
+    grad_out: th.Tensor,
+    grad_lse: th.Tensor,  # always zero — lse is not used downstream
+) -> tuple:
+    """Compute gradients w.r.t. q, k, v, bias (mask and sm_scale have none)."""
+    saved = ctx.saved_tensors
+    q, k, v, out, lse = saved[:5]
+    idx = 5
+    bias = saved[idx] if ctx.had_bias else None
+    if ctx.had_bias:
+        idx += 1
+    mask = saved[idx] if ctx.had_mask else None
+
+    dq, dk, dv, dbias = _attention_forward_bwd(
+        grad_out.contiguous(),
+        q,
+        k,
+        v,
+        out,
+        lse,
+        bias,
+        mask,
+        ctx.sm_scale,
+    )
+
+    # Reduce broadcasted bias dimensions back to the original bias shape.
+    if ctx.had_bias and dbias is not None:
+        for dim, (gs, ts) in enumerate(zip(dbias.shape, ctx.bias_shape)):
+            if ts == 1 and gs > 1:
+                dbias = dbias.sum(dim=dim, keepdim=True)
+
+    return (
+        dq,
+        dk,
+        dv,
+        dbias if ctx.had_bias else None,
+        None,  # mask — no gradient
+        None,  # sm_scale — no gradient
+    )
+
+
+_attention_fwd.register_autograd(
+    _attention_bwd,
+    setup_context=_attention_fwd_setup_context,
+)
+
+
+# Public interface functions
 def bias_flash_attention(
     q: th.Tensor,
     k: th.Tensor,
@@ -912,22 +1086,25 @@ def bias_flash_attention(
     """Flash attention with an optional per-head additive bias and/or mask.
 
     Args:
-        q: Query (B, N, H, D).  D must be a power of 2, ≥ 16.
-        k: Key (B, Nk, H, D).
-        v: Value  (B, Nk, H, D).
-        bias: Additive attention bias (B, H, N, Nk).  Differentiable.
-        mask: Boolean mask broadcastable to (B, H, N, Nk). True = attend, False = ignore.
-            Internally fused into `bias` before the kernel launches:
-            masked positions receive −inf so their softmax weight is 0.
-            No gradient flows through masked positions.
-        sm_scale: Pre-softmax scale; defaults to 1/sqrt(D).
+        q:        Query  (B, N,  H, D).  D must be a power of 2, ≥ 16.
+        k:        Key    (B, Nk, H, D).
+        v:        Value  (B, Nk, H, D).
+        bias:     Additive attention bias broadcastable to (B, H, N, Nk).
+                  Differentiable; receives gradients during backward.
+        mask:     Boolean mask broadcastable to (B, H, N, Nk).
+                  True  = attend, False = ignore (−inf logit, zero weight).
+                  Accepted shapes: (Sq, Sk), (B, Sq, Sk), (B, H, Sq, Sk).
+                  Applied directly inside the Triton kernel — no pre-fusion
+                  into the bias is performed.  No gradient flows through mask.
+        sm_scale: Pre-softmax scale factor; defaults to 1 / sqrt(D).
 
     Returns:
         Output tensor of shape (B, N, H, D).
     """
     if sm_scale is None:
         sm_scale = 1.0 / math.sqrt(q.shape[-1])
-    return FlashAttentionFunc.apply(q, k, v, bias, mask, sm_scale)
+    out, _lse = _attention_fwd(q, k, v, bias, mask, sm_scale)
+    return out
 
 
 def math_bias_attention(
@@ -938,26 +1115,25 @@ def math_bias_attention(
     mask: th.Tensor | None = None,
     sm_scale: float | None = None,
 ) -> th.Tensor:
-    """Attention with an optional per-head additive bias and/or mask.
-
-    Mathematically equivalent implementation to the triton implementation.
+    """Reference (non-Triton) implementation mathematically equivalent to
+    bias_flash_attention.  Useful for unit-testing and numerical comparison.
 
     Args:
-        q: Query (B, N, H, D).  D must be a power of 2, ≥ 16.
-        k: Key (B, Nk, H, D).
-        v: Value  (B, Nk, H, D).
-        bias: Additive attention bias (B, H, N, Nk).  Differentiable.
-        mask: Boolean mask broadcastable to (B, H, N, Nk). True = attend, False = ignore.
-            Internally fused into `bias` before the kernel launches:
-            masked positions receive −inf so their softmax weight is 0.
-            No gradient flows through masked positions.
-        sm_scale: Pre-softmax scale; defaults to 1/sqrt(D).
+        q:        Query  (B, N,  H, D).
+        k:        Key    (B, Nk, H, D).
+        v:        Value  (B, Nk, H, D).
+        bias:     Additive attention bias broadcastable to (B, H, N, Nk).
+        mask:     Boolean mask broadcastable to (B, H, N, Nk).
+                  True = attend, False = ignore.
+        sm_scale: Pre-softmax scale; defaults to 1 / sqrt(D).
 
     Returns:
         Output tensor of shape (B, N, H, D).
     """
     if sm_scale is None:
         sm_scale = 1.0 / math.sqrt(q.shape[-1])
+
+    # scores: (B, H, N, Nk)
     scores = th.einsum("bihd,bjhd->bhij", q.float(), k.float()) * sm_scale
 
     if bias is not None:
@@ -969,3 +1145,15 @@ def math_bias_attention(
     # Rows that are fully masked produce nan from softmax; map them to 0.
     attn = th.softmax(scores, dim=-1).nan_to_num(0.0)
     return th.einsum("bhij,bjhd->bihd", attn, v.float()).to(q.dtype)
+
+
+@_attention_fwd.register_kernel("cpu")
+def _(
+    q: th.Tensor,
+    k: th.Tensor,
+    v: th.Tensor,
+    bias: th.Tensor | None,
+    mask: th.Tensor | None,
+    sm_scale: float,
+) -> tuple[th.Tensor, th.Tensor]:
+    return math_bias_attention(q, k, v, bias, mask, sm_scale)

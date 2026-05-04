@@ -163,8 +163,6 @@ class PairFormerBlock(nn.Module):
         self._pre_single_attention_pair_norm = instantiate_norm_layer(self._config.norm_type, pair_features)
         self._pre_single_mlp_norm = instantiate_norm_layer(self._config.norm_type, single_features)
         self._pre_pair_mlp_norm = instantiate_norm_layer(self._config.norm_type, pair_features)
-        if self._config.compile_modules:
-            self._compile_modules()
 
     def forward(
         self,
@@ -212,32 +210,6 @@ class PairFormerBlock(nn.Module):
             self._pre_single_mlp_norm(single_features),
         )
         return single_features, pair_features
-
-    def _compile_modules(self):
-        # Increase cache limit test.
-        # We're not attempting to compile attention components relying on custom triton kernels.
-        th._dynamo.config.cache_size_limit = 1000
-        self.triangle_multiplication_outgoing = th.compile(
-            self.triangle_multiplication_outgoing,
-            dynamic=True,
-            fullgraph=True,
-        )
-        self.triangle_multiplication_incoming = th.compile(
-            self.triangle_multiplication_incoming,
-            dynamic=True,
-            fullgraph=True,
-        )
-        self.pair_mlp = th.compile(
-            self.pair_mlp,
-            dynamic=True,
-            fullgraph=True,
-        )
-        # Single attention has issues with compilation.
-        self.single_mlp = th.compile(
-            self.single_mlp,
-            dynamic=True,
-            fullgraph=True,
-        )
 
     @property
     def in_features(self):

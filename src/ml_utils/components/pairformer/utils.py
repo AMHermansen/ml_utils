@@ -1,3 +1,4 @@
+import warnings
 from dataclasses import dataclass, field
 from typing import Literal
 
@@ -72,7 +73,17 @@ class PairFormerBlockConfig:
 
     norm_type: Literal["layer", "rms"] | None = "rms"
     dropout_probability: float = 0.25
+    # Deprecated
     compile_modules: bool = False
+
+    def __post_init__(self):
+        if self.compile_modules:
+            warnings.warn(
+                "PairFormerBlockConfig.compile_modules is no longer used. "
+                "Instead compile the entire model as is.",
+                DeprecationWarning,
+                stacklevel=2,
+            )
 
 
 @dataclass
