@@ -1,7 +1,7 @@
 from dataclasses import dataclass, field
 from typing import Literal
 
-from ._backends import AttentionBiasMode, FlashAttentionKWArgs
+from ._backends import AttentionBiasModeEnum, FlashAttentionKWArgs
 
 
 @dataclass(frozen=True)
@@ -81,4 +81,4 @@ class BiasAttentionConfig:
     out_bias: bool = False
     bias_bias: bool = False
     gate_bias: bool = False
-    bias_attention_mode: AttentionBiasMode = "triton"
+    bias_attention_mode: AttentionBiasModeEnum = AttentionBiasModeEnum.triton

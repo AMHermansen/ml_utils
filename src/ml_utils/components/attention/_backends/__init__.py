@@ -4,7 +4,8 @@ There should generally be nothing of interest to import this module directly.
 Generally all aspects that would be of interest are re-exported to attention/__init__.py
 """
 
-from typing import Literal, Protocol, TypeAlias
+from enum import StrEnum
+from typing import Protocol
 
 import torch as th
 
@@ -23,7 +24,10 @@ except ImportError:
     )
     common_flash_attention_interface = torch_flash_attention_interface
 
-AttentionBiasMode: TypeAlias = Literal["math", "triton"]
+
+class AttentionBiasModeEnum(StrEnum):
+    math = "math"
+    triton = "triton"
 
 
 class AttentionBiasFunctionInterface(Protocol):
@@ -39,7 +43,7 @@ class AttentionBiasFunctionInterface(Protocol):
 
 
 def select_bias_attention_function(
-    bias_attention_mode: AttentionBiasMode,
+    bias_attention_mode: AttentionBiasModeEnum,
 ) -> AttentionBiasFunctionInterface:
     """Returns one of equivalent bias attention functions.
 
@@ -56,15 +60,15 @@ def select_bias_attention_function(
     Returns:
         A bias attention function with the same functional interface as bias_flash_attention.
     """
-    if bias_attention_mode == "triton":
+    if bias_attention_mode == AttentionBiasModeEnum.triton:
         return bias_flash_attention
-    if bias_attention_mode == "math":
+    if bias_attention_mode == AttentionBiasModeEnum.math:
         return math_bias_attention
     raise ValueError(f"Invalid bias attention mode: {bias_attention_mode}. ")
 
 
 __all__ = [
-    "AttentionBiasMode",
+    "AttentionBiasModeEnum",
     "FlashAttentionKWArgs",
     "bias_flash_attention",
     "common_flash_attention_interface",

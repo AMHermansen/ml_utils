@@ -82,8 +82,7 @@ class BiasTransformerEncoderBlock(BaseComponent):
             Output tensor of shape (batch_size, seq_length, in_features).
         """
         x = self._attention(x, bias, mask=mask)
-        x = self._feed_forward(x)
-        return x
+        return self._feed_forward(x)
 
     @property
     def attention_bias_mode(self) -> AttentionBiasMode:

@@ -218,16 +218,6 @@ wheels = [
 ]
 
 [[package]]
-name = "flash-attn"
-version = "2.8.3"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "einops" },
-    { name = "torch" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/3b/b2/8d76c41ad7974ee264754709c22963447f7f8134613fd9ce80984ed0dab7/flash_attn-2.8.3.tar.gz", hash = "sha256:1e71dd64a9e0280e0447b8a0c2541bad4bf6ac65bdeaa2f90e51a9e57de0370d", size = 8447812, upload-time = "2025-08-15T08:28:12.911Z" }
-
-[[package]]
 name = "frozendict"
 version = "2.4.7"
 source = { registry = "https://pypi.org/simple" }
@@ -534,11 +524,11 @@ dependencies = [
 ]
 
 [package.optional-dependencies]
-flash-attn = [
-    { name = "flash-attn" },
-]
 lion = [
     { name = "lion-pytorch" },
+]
+triton = [
+    { name = "triton" },
 ]
 xformers = [
     { name = "xformers" },
@@ -556,16 +546,16 @@ dev = [
 requires-dist = [
     { name = "einops", specifier = ">=0.8.1" },
     { name = "einx", specifier = ">=0.3.0" },
-    { name = "flash-attn", marker = "extra == 'flash-attn'" },
     { name = "h5py", specifier = ">=3.15.1" },
     { name = "jaxtyping", specifier = ">=0.3.2" },
     { name = "lightning", specifier = ">=2.5.5" },
     { name = "lion-pytorch", marker = "extra == 'lion'", specifier = ">=0.2.3" },
     { name = "torch", specifier = ">=2.10" },
     { name = "triton", specifier = ">=3.4.0" },
+    { name = "triton", marker = "extra == 'triton'", specifier = ">=3.0.0" },
     { name = "xformers", marker = "extra == 'xformers'", specifier = "==0.0.35" },
 ]
-provides-extras = ["lion", "flash-attn", "xformers"]
+provides-extras = ["lion", "xformers", "triton"]
 
 [package.metadata.requires-dev]
 dev = [

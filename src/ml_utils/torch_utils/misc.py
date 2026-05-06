@@ -99,7 +99,7 @@ def convert_to_torch(
     data_collection: Any,
     device: th.device | str = "cpu",
     dtype: th.dtype | None = None,
-):
+) -> Any:
     """Converts all numpy arrays in a nested collection to PyTorch tensors.
 
     Args:
@@ -107,9 +107,6 @@ def convert_to_torch(
         device: th.device | str: The device to move the tensors to.
         dtype: th.dtype | None: The desired data type of the tensors.
             If None the data type is converted to float32.
-
-    Returns:
-
     """
     dtype = default(dtype, th.float32)
 

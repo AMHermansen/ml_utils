@@ -7,14 +7,14 @@ from torch import nn
 
 from ml_utils.components import SwiGLUMLP
 from ml_utils.components.attention import AttentionBiasMode, SelfAttentionBias
+from ml_utils.components.swiglu import SwiGLUBackends
+from ml_utils.components.utils import instantiate_norm_layer
 from ml_utils.torch_utils.types import BatchedMatrixTensor
 from ml_utils.utils import default, exists
 
-from ..swiglu import SwiGLUBackends
 from .triangle_attention import TriangleAttention
 from .triangle_multiplication import TriangleMultiplication
 from .utils import PairFormerBlockConfig
-from ..utils import instantiate_norm_layer
 
 
 class Dropout(nn.Module):

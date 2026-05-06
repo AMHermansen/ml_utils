@@ -2,7 +2,7 @@ import warnings
 from dataclasses import dataclass, field
 from typing import Literal
 
-from ml_utils.components.attention import AttentionBiasMode
+from ml_utils.components.attention import AttentionBiasModeEnum
 from ml_utils.components.attention.attention_config import BiasAttentionConfig
 from ml_utils.components.swiglu import SwiGLUMLPConfig
 
@@ -38,7 +38,7 @@ class TriangleAttentionConfig:
     norm_type: Literal["layer", "rms"] | None = "rms"
     use_bias: bool = False
     num_heads: int = 4
-    bias_attention_mode: AttentionBiasMode = "triton"
+    bias_attention_mode: AttentionBiasModeEnum = AttentionBiasModeEnum.triton
 
 
 @dataclass

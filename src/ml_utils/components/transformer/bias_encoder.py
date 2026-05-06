@@ -4,11 +4,11 @@ import torch as th
 from torch import nn
 from typing_extensions import override
 
+from ml_utils.components.attention import AttentionBiasMode
 from ml_utils.components.base import BaseComponent
+from ml_utils.components.swiglu import SwiGLUBackends
 from ml_utils.torch_utils.types import BatchedMatrixTensor, BatchSequenceTensor
 
-from ..attention import AttentionBiasMode
-from ..swiglu import SwiGLUBackends
 from .bias_encoder_block import (
     BiasTransformerEncoderBlock,
     BiasTransformerEncoderBlockConfig,

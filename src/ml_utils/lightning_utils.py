@@ -13,11 +13,9 @@ from lightning.pytorch.loggers import WandbLogger
 from typing_extensions import override
 
 from ml_utils.torch_utils.optim import Muon, suitable_for_muon
-from ml_utils.utils import exists
 
 if TYPE_CHECKING:
     from lightning.pytorch.utilities.types import (
-        OptimizerLRScheduler,
         OptimizerLRSchedulerConfig,
     )
 

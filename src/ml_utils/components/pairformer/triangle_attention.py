@@ -4,8 +4,8 @@ import einops
 import torch as th
 from torch import nn
 
-from ml_utils.components.attention._backends import (
-    AttentionBiasMode,
+from ml_utils.components.attention import (
+    AttentionBiasModeEnum,
     select_bias_attention_function,
 )
 from ml_utils.components.utils import instantiate_norm_layer
@@ -27,7 +27,7 @@ def unflatten_function(
 
 
 def to_headed_shape(x: th.Tensor, num_heads: int) -> th.Tensor:
-    batch_size, seq_length, num_features = x.shape
+    _batch_size, _seq_length, num_features = x.shape
     head_dim = num_features // num_heads
     return x.unflatten(-1, (num_heads, head_dim)).transpose(1, 2)  # (B, H, N, D)
 
@@ -91,11 +91,11 @@ class TriangleAttention(nn.Module):
         return self._direction == "ending"
 
     @property
-    def attention_bias_mode(self) -> AttentionBiasMode:
+    def attention_bias_mode(self) -> AttentionBiasModeEnum:
         return self._bias_attention_mode
 
     @attention_bias_mode.setter
-    def attention_bias_mode(self, mode: AttentionBiasMode) -> None:
+    def attention_bias_mode(self, mode: AttentionBiasModeEnum) -> None:
         self._bias_attention_mode = mode
         self._bias_attention_function = select_bias_attention_function(mode)
 
@@ -114,7 +114,7 @@ class TriangleAttention(nn.Module):
             BatchedMatrixTensor: Output tensor of shape (B, N, N, C)
         """
         x_norm = self._norm(x)
-        batch_size, max_seq_len, *_ = x_norm.shape
+        _batch_size, max_seq_len, *_ = x_norm.shape
 
         # Flipping coordinates captures symmetry of starting/ending definitions.
         if self.should_flip_coordinates:

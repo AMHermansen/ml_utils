@@ -1,6 +1,7 @@
 import jaxtyping as jt
 import torch as th
 from torchmetrics import Metric
+from typing_extensions import override
 
 
 class RejectionAtFixedEfficiency(Metric):

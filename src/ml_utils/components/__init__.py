@@ -20,6 +20,7 @@ from .transformer import (
 from .wrapper import Residual, ResidualConfig, ResidualWithContext
 
 __all__ = [
+    "MLP",
     "BiasTransformerEncoder",
     "BiasTransformerEncoderBlock",
     "BiasTransformerEncoderBlockConfig",
@@ -27,7 +28,6 @@ __all__ = [
     "ClassAttentionPooling",
     "CosineEmbedding",
     "FourierEmbedding",
-    "MLP",
     "MLPBlock",
     "MLPBlockConfig",
     "MLPConfig",

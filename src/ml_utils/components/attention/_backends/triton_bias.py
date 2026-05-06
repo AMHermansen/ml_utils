@@ -613,7 +613,7 @@ def _to_4d_mask(mask: th.Tensor, batch: int, heads: int) -> th.Tensor:
     elif mask.dim() != 4:
         raise ValueError(f"mask must be 2-D, 3-D, or 4-D, got {mask.dim()}-D")
     mb, mh = mask.shape[0], mask.shape[1]
-    if mb not in (1, batch) or mh not in (1, heads):
+    if mb not in {1, batch} or mh not in {1, heads}:
         raise ValueError(
             f"mask shape {mask.shape} is incompatible with batch={batch}, heads={heads}"
         )
@@ -683,16 +683,17 @@ def _flash_attn_forward(
 
     # Pass a dummy pointer when a tensor is absent; the constexpr HAS_* flag
     # prevents the kernel from ever dereferencing it.
-    _bias_ptr = bias if bias is not None else q
-    _mask_ptr = mask if mask is not None else q
+    bias_ptr = bias if bias is not None else q
+    mask_ptr = mask if mask is not None else q
 
-    grid = lambda args: (triton.cdiv(sq, args["BLOCK_M"]) * b * h,)
+    def grid(args):
+        return (triton.cdiv(sq, args["BLOCK_M"]) * b * h,)
     _attn_fwd[grid](
         q,
         k,
         v,
-        _bias_ptr,
-        _mask_ptr,
+        bias_ptr,
+        mask_ptr,
         out,
         lse,
         q.stride(0),
@@ -765,24 +766,23 @@ def _flash_attn_backward(
     dbias = th.zeros_like(bias, dtype=th.float32) if bias is not None else None
 
     bias_requires_atomic = False
-    if bias is not None:
-        if (
-            (b > 1 and bias.shape[0] == 1)
-            or (h > 1 and bias.shape[1] == 1)
-            or (sq > 1 and bias.shape[2] == 1)
-            or (sk > 1 and bias.shape[3] == 1)
-        ):
-            bias_requires_atomic = True
+    if bias is not None and (
+        (b > 1 and bias.shape[0] == 1)
+        or (h > 1 and bias.shape[1] == 1)
+        or (sq > 1 and bias.shape[2] == 1)
+        or (sk > 1 and bias.shape[3] == 1)
+    ):
+        bias_requires_atomic = True
 
     sbb, sbh, sbm, sbn = _get_bias_strides(bias)
     sdbb, sdbh, sdbm, sdbn = _get_bias_strides(dbias)
     smb, smh, smm, smn = _get_mask_strides(mask)
 
-    _bias_ptr = bias if bias is not None else q
-    _dbias_ptr = (
+    bias_ptr = bias if bias is not None else q
+    dbias_ptr = (
         dbias if dbias is not None else th.empty(1, dtype=th.float32, device=dq.device)
     )
-    _mask_ptr = mask if mask is not None else q
+    mask_ptr = mask if mask is not None else q
 
     bucket_q = _next_power_of_2_above_value(sq)
     bucket_k = _next_power_of_2_above_value(sk)
@@ -809,18 +809,19 @@ def _flash_attn_backward(
         num_warps=4,
     )
 
-    dkdv_grid = lambda args: (triton.cdiv(sk, args["BLOCK_N"]) * b * h,)
+    def dkdv_grid(args):
+        return (triton.cdiv(sk, args["BLOCK_N"]) * b * h,)
     _attn_bwd_dkdv[dkdv_grid](
         q,
         k,
         v,
-        _bias_ptr,
-        _mask_ptr,
+        bias_ptr,
+        mask_ptr,
         lse,
         dout,
         dk,
         dv,
-        _dbias_ptr,
+        dbias_ptr,
         delta,
         q.stride(0),
         q.stride(1),
@@ -871,13 +872,14 @@ def _flash_attn_backward(
         BUCKET_K=bucket_k,
     )
 
-    dq_grid = lambda args: (triton.cdiv(sq, args["BLOCK_M"]) * b * h,)
+    def dq_grid(args):
+        return (triton.cdiv(sq, args["BLOCK_M"]) * b * h,)
     _attn_bwd_dq[dq_grid](
         q,
         k,
         v,
-        _bias_ptr,
-        _mask_ptr,
+        bias_ptr,
+        mask_ptr,
         lse,
         dout,
         dq,

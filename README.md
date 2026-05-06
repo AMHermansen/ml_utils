@@ -15,7 +15,7 @@ A PyTorch-based machine learning utilities library providing reusable neural net
 
 ## Installation
 
-The library requires **Python 3.11+** and **PyTorch 2.8**.
+The library requires **Python 3.11+** and **PyTorch 2.10**.
 
 ### Using `uv` (recommended)
 
