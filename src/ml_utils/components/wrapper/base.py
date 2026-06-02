@@ -1,5 +1,5 @@
 from abc import abstractmethod
-from typing import Any, ClassVar, cast
+from typing import Any, ClassVar
 
 import jaxtyping as jt
 import torch as th

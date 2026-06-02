@@ -1,6 +1,6 @@
 from dataclasses import dataclass, field
 from functools import partial
-from typing import Literal, TypeAlias
+from typing import TypeAlias
 
 import jaxtyping as jt
 import torch as th
@@ -8,7 +8,7 @@ from typing_extensions import override
 
 from ml_utils.components.attention import PackedSelfAttention, SelfAttentionConfig
 from ml_utils.components.base import BaseComponent
-from ml_utils.components.swiglu import SwiGLUMLP
+from ml_utils.components.swiglu import SwiGLUBackends, SwiGLUMLP, SwiGLUMLPConfig
 from ml_utils.components.wrapper import Residual, ResidualConfig, ResidualWithContext
 from ml_utils.torch_utils.types import CulensTensor, PackedTensor
 from ml_utils.utils import exists
@@ -29,16 +29,12 @@ class TransformerEncoderBlockConfig:
             layer. See `SelfAttentionConfig` for details.
         residual_config: Configuration for the residual connections.
             See `ResidualConfig` for details.
-        swiglu_mode: Activation function to use in the SwiGLU MLP.
-            Options are "swish", "mp", "gelu", and "silu". See `SwiGLUMLP` for details.
-        swiglu_upscale_factor: Factor to upscale the hidden dimension
-            in the SwiGLU MLP. Default is 2.0.
+        swiglu_config: Configuration for the SwiGLU MLP.
     """
 
     attention_config: SelfAttentionConfig = field(default_factory=SelfAttentionConfig)
     residual_config: ResidualConfig = field(default_factory=ResidualConfig)
-    swiglu_mode: Literal["swish", "mp", "gelu", "silu"] = "swish"
-    swiglu_upscale_factor: float = 2.0
+    swiglu_config: SwiGLUMLPConfig = field(default_factory=SwiGLUMLPConfig)
 
 
 class TransformerEncoderBlock(BaseComponent):
@@ -95,8 +91,7 @@ class TransformerEncoderBlock(BaseComponent):
         self._feed_forward = residual_wrapper(
             SwiGLUMLP(
                 in_features=in_features,
-                mode=config.swiglu_mode,
-                upscale_factor=config.swiglu_upscale_factor,
+                config=self._config.swiglu_config,
             ),
         )
 
@@ -161,6 +156,14 @@ class TransformerEncoderBlock(BaseComponent):
     @use_flash_attention.setter
     def use_flash_attention(self, value: bool):
         self.attention.use_flash_attention = value
+
+    @property
+    def swiglu_backend(self) -> SwiGLUBackends:
+        return self._feed_forward.swiglu_backend
+
+    @swiglu_backend.setter
+    def swiglu_backend(self, backend: SwiGLUBackends) -> None:
+        self._feed_forward.swiglu_backend = backend
 
     @property
     @override

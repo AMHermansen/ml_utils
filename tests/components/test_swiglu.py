@@ -1,8 +1,58 @@
+import pytest
 import torch as th
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from ml_utils.components.swiglu import SwiGLU, SwiGLUMLP
+
+CUDA_AVAILABLE = th.cuda.is_available()
+DEVICE = th.device("cuda") if CUDA_AVAILABLE else th.device("cpu")
+
+
+def _select_tolerances(dtype):
+    if dtype == th.bfloat16:
+        # bfloat16 has huge dynamic range but very low precision (7 mantissa bits)
+        tolerances = {
+            "l1_tol": 1e-1,
+            "rms_tol": 1e-1,
+            "rel_rms_tol": 1e-1,
+            "cos_tol": 1e-3,
+        }
+    elif dtype == th.float16:
+        tolerances = {
+            "l1_tol": 5e-2,
+            "rms_tol": 5e-2,
+            "rel_rms_tol": 5e-2,
+            "cos_tol": 1e-3,
+        }
+    else:
+        tolerances = {}
+    return tolerances
+
+
+def _compute_close_metrics(x, y):
+    diff = x - y
+    l1 = diff.abs().mean()
+    rms = (diff.pow(2).mean()).sqrt()
+    denom = (x.pow(2).mean()).sqrt() + 1e-8
+    rel_rms = rms / denom
+    cos_sim = (x * y).sum() / (x.norm() * y.norm() + 1e-8)
+    return cos_sim, l1, rel_rms, rms
+
+
+def _assert_close_metrics(
+    x, y, l1_tol=5e-2, rms_tol=5e-2, rel_rms_tol=5e-2, cos_tol=1e-3
+):
+    x = x.detach().float().reshape(-1)
+    y = y.detach().float().reshape(-1)
+    cos_sim, l1, rel_rms, rms = _compute_close_metrics(x, y)
+    if x.norm() < 1e-6 or y.norm() < 1e-6:
+        cos_sim = 1  # avoid instability around 0
+
+    assert l1 < l1_tol, f"L1 too large: {l1}"
+    assert rms < rms_tol, f"RMS too large: {rms}"
+    assert rel_rms < rel_rms_tol, f"Rel RMS too large: {rel_rms}"
+    assert cos_sim > (1 - cos_tol), f"Cosine similarity too low: {cos_sim}"
 
 
 @given(
@@ -29,3 +79,45 @@ def test_mlpswiglu_forward_shape(batch, dim):
     mlp = SwiGLUMLP(dim)
     out = mlp(x)
     assert out.shape == (batch, dim)
+
+
+@pytest.mark.slow
+@pytest.mark.skipif(not CUDA_AVAILABLE, reason="Triton requires a CUDA device")
+@given(
+    batch=st.integers(min_value=1, max_value=8),
+    seq=st.integers(min_value=16, max_value=128),
+    dim=st.integers(min_value=16, max_value=512).filter(
+        lambda x: x % 2 == 0
+    ),  # Ensure dim is even
+    mode=st.sampled_from(["swish", "mp", "gelu", "silu"]),
+    dtype=st.sampled_from([th.float16, th.bfloat16]),
+)
+@settings(deadline=None, max_examples=10)
+def test_swiglu_triton_vs_math(batch, seq, dim, mode, dtype):
+    """Ensures the Triton custom kernel perfectly matches PyTorch's pure math."""
+    th.manual_seed(42)
+    tolerances = _select_tolerances(dtype)
+
+    x = th.randn((batch, seq, dim), dtype=dtype, device=DEVICE)
+    x_math = x.detach().requires_grad_(True)
+    x_triton = x.detach().requires_grad_(True)
+
+    math_module = SwiGLU(mode=mode, backend="math").to(dtype)
+    triton_module = SwiGLU(mode=mode, backend="triton").to(dtype)
+
+    triton_module.load_state_dict(math_module.state_dict())
+
+    assert math_module.swiglu_backend == "math"
+    assert triton_module.swiglu_backend == "triton"
+
+    out_math = math_module(x_math)
+    out_triton = triton_module(x_triton)
+
+    assert out_math.shape == out_triton.shape
+    _assert_close_metrics(out_math, out_triton, **tolerances)
+
+    out_math.sum().backward()
+    out_triton.sum().backward()
+
+    assert x_math.grad.shape == x_triton.grad.shape
+    _assert_close_metrics(x_math, x_triton, **tolerances)

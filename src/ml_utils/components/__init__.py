@@ -3,6 +3,10 @@ from .embedding import CosineEmbedding, FourierEmbedding
 from .mlp import MLP, MLPBlock, MLPBlockConfig, MLPConfig, MLPContextConfig
 from .swiglu import SwiGLU, SwiGLUMLP
 from .transformer import (
+    BiasTransformerEncoder,
+    BiasTransformerEncoderBlock,
+    BiasTransformerEncoderBlockConfig,
+    BiasTransformerEncoderConfig,
     ClassAttentionPooling,
     TransformerDecoder,
     TransformerDecoderBlock,
@@ -17,6 +21,10 @@ from .wrapper import Residual, ResidualConfig, ResidualWithContext
 
 __all__ = [
     "MLP",
+    "BiasTransformerEncoder",
+    "BiasTransformerEncoderBlock",
+    "BiasTransformerEncoderBlockConfig",
+    "BiasTransformerEncoderConfig",
     "ClassAttentionPooling",
     "CosineEmbedding",
     "FourierEmbedding",

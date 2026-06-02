@@ -59,6 +59,10 @@ class PackedSelfAttention(BaseComponent):
         super().__init__()
         if in_features % config.nheads != 0:
             raise ValueError("dimension must be divisible by nheads")
+        if in_features // config.nheads < 16:
+            raise ValueError(
+                f"Minimal allowed dimension for attention heads is 16 got {in_features=} and {config.nheads=}"
+            )
         self._nheads = config.nheads
         self._dimension = in_features
         self._qkv_bias = config.qkv_bias

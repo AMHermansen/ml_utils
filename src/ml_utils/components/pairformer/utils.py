@@ -1,8 +1,10 @@
+import warnings
 from dataclasses import dataclass, field
 from typing import Literal
 
+from ml_utils.components.attention import AttentionBiasModeEnum
 from ml_utils.components.attention.attention_config import BiasAttentionConfig
-from ml_utils.components.mlp import MLPBlockConfig, MLPConfig
+from ml_utils.components.swiglu import SwiGLUMLPConfig
 
 
 @dataclass
@@ -30,13 +32,13 @@ class TriangleAttentionConfig:
             instability.
         use_bias: Whether to include a bias term in the attention mechanism.
         num_heads: Number of attention heads to use.
-        use_flex_attention: Whether to use flexible attention mechanism.
+        bias_attention_mode: Mode for applying bias in attention.
     """
 
     norm_type: Literal["layer", "rms"] | None = "rms"
     use_bias: bool = False
     num_heads: int = 4
-    use_flex_attention: bool = False
+    bias_attention_mode: AttentionBiasModeEnum = AttentionBiasModeEnum.triton
 
 
 @dataclass
@@ -49,11 +51,12 @@ class PairFormerBlockConfig:
         single_attention_config: Configuration for the single attention operation.
         pair_mlp_config: Configuration for the MLP applied to pair features.
         single_mlp_config: Configuration for the MLP applied to single features.
+        norm_type: Type of normalization to use. Options are "layer", "rms", or None.
+            This defines the norm layers to using before MLPs and Single attention.
         dropout_probability: Dropout probability to apply after each operation.
-        use_pre_mlp_norm: Whether to apply RMS Norm before the MLPs.
-        compile_modules: This is the preferred way to compile the pairformer block.
-            The reason directly compiling the block is not recommended is due to a bug in
-            the bias attention module which causes run-time errors when compiled.
+        compile_modules: Generally not encouraged. Performance tests seems to indicate
+            better performance using custom triton kernels. This is the preferred way
+            to compile the pairformer block, if you absolutely must.
     """
 
     triangle_multiplication_config: TriangleMultiplicationConfig = field(
@@ -65,12 +68,22 @@ class PairFormerBlockConfig:
     single_attention_config: BiasAttentionConfig = field(
         default_factory=BiasAttentionConfig
     )
-    pair_mlp_config: MLPConfig = field(default_factory=MLPConfig)
-    single_mlp_config: MLPConfig = field(default_factory=MLPConfig)
+    pair_mlp_config: SwiGLUMLPConfig = field(default_factory=SwiGLUMLPConfig)
+    single_mlp_config: SwiGLUMLPConfig = field(default_factory=SwiGLUMLPConfig)
 
+    norm_type: Literal["layer", "rms"] | None = "rms"
     dropout_probability: float = 0.25
-    use_pre_mlp_norm: bool = False
+    # Deprecated
     compile_modules: bool = False
+
+    def __post_init__(self):
+        if self.compile_modules:
+            warnings.warn(
+                "PairFormerBlockConfig.compile_modules is no longer used. "
+                "Instead compile the entire model as is.",
+                DeprecationWarning,
+                stacklevel=2,
+            )
 
 
 @dataclass

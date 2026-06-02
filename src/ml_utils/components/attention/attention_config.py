@@ -1,7 +1,7 @@
 from dataclasses import dataclass, field
 from typing import Literal
 
-from ._backends import FlashAttentionKWArgs
+from ._backends import AttentionBiasModeEnum, FlashAttentionKWArgs
 
 
 @dataclass(frozen=True)
@@ -70,6 +70,7 @@ class BiasAttentionConfig:
         out_bias: Whether to include bias in the output linear layer.
         bias_bias: Whether to include bias in the bias linear layer.
         gate_bias: Whether to include bias in the gate linear layer.
+        bias_attention_mode: Mode for applying bias in attention.
     """
 
     nheads: int = 8
@@ -80,3 +81,4 @@ class BiasAttentionConfig:
     out_bias: bool = False
     bias_bias: bool = False
     gate_bias: bool = False
+    bias_attention_mode: AttentionBiasModeEnum = AttentionBiasModeEnum.triton

@@ -2,7 +2,7 @@ from typing import TypeAlias
 
 import jaxtyping as jt
 import torch as th
-from torch.nn import RMSNorm
+from torch import nn
 from typing_extensions import override
 
 from ml_utils.components.base import BaseComponent
@@ -93,19 +93,17 @@ class ClassAttentionPooling(BaseComponent):
         out_features: int,
     ):
         self._in_projection = (
-            th.nn.Linear(in_features=in_features, out_features=latent_dim)
+            nn.Linear(in_features=in_features, out_features=latent_dim)
             if exists(latent_dim) and latent_dim != in_features
-            else th.nn.Identity()
+            else nn.Identity()
         )
-        self._out_projection = (
-            th.nn.Linear(self._latent_dim, out_features=out_features)
+        self._out_mapping = (
+            nn.Sequential(
+                nn.RMSNorm(self._latent_dim),
+                nn.Linear(in_features=self._latent_dim, out_features=out_features),
+            )
             if self._latent_dim != out_features
-            else th.nn.Identity()
-        )
-        self._maybe_out_norm = (
-            RMSNorm(self._latent_dim)
-            if self._latent_dim != out_features
-            else th.nn.Identity()
+            else nn.Identity()
         )
 
     @property
@@ -148,4 +146,4 @@ class ClassAttentionPooling(BaseComponent):
         class_token = unpacked_features[
             :, 0, ...
         ]  # Class token is first token in sequence
-        return self._out_projection(self._maybe_out_norm(class_token))
+        return self._out_mapping(class_token)

@@ -1,9 +1,9 @@
-from itertools import pairwise
 import random
+from itertools import pairwise
 from typing import Any
 
 import torch as th
-from torch.utils.data import default_collate, Sampler
+from torch.utils.data import Sampler, default_collate
 
 
 def check_variable_in_list_of_batches(

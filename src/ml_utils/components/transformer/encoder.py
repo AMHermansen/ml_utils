@@ -7,6 +7,7 @@ from torch import nn
 from typing_extensions import override
 
 from ml_utils.components.base import BaseComponent
+from ml_utils.components.swiglu import SwiGLUBackends
 from ml_utils.torch_utils.misc import ParameterNoWeightDecay
 from ml_utils.torch_utils.packing import (
     prepend_tokens_to_packed_tensor,
@@ -312,6 +313,23 @@ class TransformerEncoder(BaseComponent):
         for layer in self._layers:
             if hasattr(layer, "use_flash_attention"):
                 layer.use_flash_attention = value  # type: ignore
+
+    @property
+    def swiglu_backend(self) -> SwiGLUBackends:
+        assert all(
+            layer.swiglu_backend == self._layers[0].swiglu_backend
+            for layer in self._layers
+        )
+        # Type checker only assumes that self._layers is a ModuleList[Module].
+        # And gets confused that non-Module attributes may not exist.
+        return self._layers[0].swiglu_backend  # type: ignore
+
+    @swiglu_backend.setter
+    def swiglu_backend(self, value: SwiGLUBackends):
+        """Set whether to use flash attention in all encoder blocks."""
+        for layer in self._layers:
+            if hasattr(layer, "swiglu_backend"):
+                layer.swiglu_backend = value
 
     @property
     def has_registers(self) -> bool:

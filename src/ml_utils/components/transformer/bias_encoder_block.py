@@ -1,13 +1,17 @@
 from dataclasses import dataclass, field
 from functools import partial
-from typing import Literal
 
 import torch as th
 from typing_extensions import override
 
 from ml_utils.components import SwiGLUMLP
-from ml_utils.components.attention import BiasAttentionConfig, SelfAttentionBias
+from ml_utils.components.attention import (
+    AttentionBiasMode,
+    BiasAttentionConfig,
+    SelfAttentionBias,
+)
 from ml_utils.components.base import BaseComponent
+from ml_utils.components.swiglu import SwiGLUBackends, SwiGLUMLPConfig
 from ml_utils.components.wrapper import Residual, ResidualConfig
 from ml_utils.torch_utils.types import BatchedMatrixTensor, BatchSequenceTensor
 
@@ -19,14 +23,12 @@ class BiasTransformerEncoderBlockConfig:
     Attributes:
         attention_config: Configuration for the bias attention mechanism.
         residual_config: Configuration for the residual connections.
-        swiglu_mode: Activation mode for the SwiGLU feedforward network.
-        swiglu_upscale_factor: Upscale factor for the SwiGLU feedforward network
+        swiglu_config: Configuration for the SwiGLU MLP.
     """
 
     attention_config: BiasAttentionConfig = field(default_factory=BiasAttentionConfig)
     residual_config: ResidualConfig = field(default_factory=ResidualConfig)
-    swiglu_mode: Literal["swish", "mp", "gelu", "silu"] = "swish"
-    swiglu_upscale_factor: float = 2.0
+    swiglu_config: SwiGLUMLPConfig = field(default_factory=SwiGLUMLPConfig)
 
 
 class BiasTransformerEncoderBlock(BaseComponent):
@@ -60,11 +62,7 @@ class BiasTransformerEncoderBlock(BaseComponent):
             )
         )
         self._feed_forward = ResidualWrapper(
-            SwiGLUMLP(
-                in_features=in_features,
-                mode=self._config.swiglu_mode,
-                upscale_factor=self._config.swiglu_upscale_factor,
-            )
+            SwiGLUMLP(in_features=in_features, config=self._config.swiglu_config)
         )
 
     def forward(
@@ -84,8 +82,23 @@ class BiasTransformerEncoderBlock(BaseComponent):
             Output tensor of shape (batch_size, seq_length, in_features).
         """
         x = self._attention(x, bias, mask=mask)
-        x = self._feed_forward(x)
-        return x
+        return self._feed_forward(x)
+
+    @property
+    def attention_bias_mode(self) -> AttentionBiasMode:
+        return self._attention.attention_bias_mode
+
+    @attention_bias_mode.setter
+    def attention_bias_mode(self, mode: AttentionBiasMode) -> None:
+        self._attention.attention_bias_mode = mode
+
+    @property
+    def swiglu_backend(self) -> SwiGLUBackends:
+        return self._feed_forward.swiglu_backend
+
+    @swiglu_backend.setter
+    def swiglu_backend(self, backend: SwiGLUBackends) -> None:
+        self._feed_forward.swiglu_backend = backend
 
     @property
     @override

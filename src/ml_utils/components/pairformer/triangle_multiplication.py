@@ -53,9 +53,14 @@ class TriangleMultiplication(BaseComponent):
 
         self._ab_proj = nn.Linear(in_features, 4 * in_features, bias=config.use_bias)
         self._gate_proj = nn.Sequential(
-            nn.Sigmoid(), nn.Linear(in_features, in_features)
+            nn.Linear(in_features, in_features, bias=config.use_bias),
+            nn.Sigmoid(),
         )
         self._triangle_eq = prepare_einsum_equation(direction)
+        self._out_operation = nn.Sequential(
+            instantiate_norm_layer(config.norm_type, in_features),
+            nn.Linear(in_features, in_features, config.use_bias),
+        )
 
     @property
     @override
@@ -87,7 +92,7 @@ class TriangleMultiplication(BaseComponent):
         mask = self.create_mask(seq_lens, x)
         a = self.apply_mask(a, mask)
         b = self.apply_mask(b, mask)
-        return gate * th.einsum(self._triangle_eq, a, b)
+        return gate * self._out_operation(th.einsum(self._triangle_eq, a, b))
 
     @staticmethod
     def create_mask(seq_lens: th.Tensor, x: BatchedMatrixTensor) -> th.Tensor:
@@ -103,8 +108,7 @@ class TriangleMultiplication(BaseComponent):
         mask = th.arange(x.size(1), device=seq_lens.device).unsqueeze(
             0
         ) < seq_lens.unsqueeze(1)
-        mask = mask.unsqueeze(1) & mask.unsqueeze(2)  # (batch_size, N, N)
-        return mask
+        return mask.unsqueeze(1) & mask.unsqueeze(2)  # (batch_size, N, N)
 
     @staticmethod
     def apply_mask(x: BatchedMatrixTensor, mask: th.Tensor) -> BatchedMatrixTensor:

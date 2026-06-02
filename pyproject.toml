@@ -1,6 +1,6 @@
 [project]
 name = "ml-utils"
-version = "0.1.0"
+version = "0.2.0"
 description = "Add your description here"
 readme = "README.md"
 authors = [
@@ -10,18 +10,28 @@ requires-python = ">=3.11"
 dependencies = [
     "jaxtyping>=0.3.2",
     "lightning>=2.5.5",
-    "torch==2.8",
+    "torch>=2.10",
     "h5py>=3.15.1",
     "einops>=0.8.1",
     "einx>=0.3.0",
+    "triton>=3.4.0",
 ]
 
 [project.optional-dependencies]
 lion = [
     "lion-pytorch>=0.2.3",
 ]
-flash-attn = [
-    "flash-attn>=2.8.2",
+
+# Normal flash attn has slightly different api / issues with xformers.
+# uv complains about flash-attn-4. Probably related to prerelease...
+# flash-attn = [
+#     "flash-attn-4",
+# ]
+xformers = [
+    "xformers==0.0.35",
+]
+triton = [
+    "triton>=3.0.0"
 ]
 [dependency-groups]
 dev = [
@@ -35,11 +45,8 @@ dev = [
 requires = ["uv_build>=0.8.18,<0.9.0"]
 build-backend = "uv_build"
 
-[tool.uv.extra-build-dependencies]
-flash-attn = [{ requirement = "torch", match-runtime = true }]
-
-[tool.uv.extra-build-variables]
-flash-attn = { FLASH_ATTENTION_SKIP_CUDA_BUILD = "TRUE" }
+# [tool.uv]
+# no-build-isolation-package = ["flash-attn"]
 
 [tool.ruff]
 line-length = 88

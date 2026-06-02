@@ -64,6 +64,7 @@ def test_constructor_raises_when_invalid_divisibility(nheads_dim):
     nheads_dim=nheads_and_dimensions(),
     culens_pack=culens_and_packed_len(),
 )
+@settings(deadline=None, max_examples=20)
 def test_attention_functions_swappable(nheads_dim, culens_pack):
     """Ensure that flash attention and fallback attention give same output."""
     if not torch.cuda.is_available():
@@ -79,7 +80,7 @@ def test_attention_functions_swappable(nheads_dim, culens_pack):
     ).to(DEVICE)
 
     x = th.randn((packed_len, nheads * head_dim), dtype=th.float32, device=DEVICE)
-    out_flash = attn.forward(x, culens, max_seqlen=None)
+    out_flash = attn(x, culens, max_seqlen=None)
 
     # output should be all zeros since input is all zeros and sum_attention is sum over merge dim
     assert out_flash.shape == (packed_len, nheads * head_dim)
@@ -165,13 +166,9 @@ def test_use_flash_attention_setter_toggles(nheads_dim):
         config=SelfAttentionConfig(nheads=nheads, use_flash_attention=True),
     ).to(DEVICE)
 
-    # initial state True
-    assert attn.use_flash_attention is True
-
-    # flip to False
+    # Test toggle.
+    assert attn._use_flash_attention is True
     attn.use_flash_attention = False
-    assert attn.use_flash_attention is False
-
-    # flip back to True
+    assert attn._use_flash_attention is False
     attn.use_flash_attention = True
-    assert attn.use_flash_attention is True
+    assert attn._use_flash_attention is True

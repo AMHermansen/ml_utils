@@ -1,14 +1,13 @@
 from typing import Literal
 
+import einops
 import torch as th
 from torch import nn
-from torch.nn.attention.flex_attention import (
-    BlockMask,
-    create_block_mask,
-    flex_attention,
-)
 
-from ml_utils.components.attention._utils import create_score_mod
+from ml_utils.components.attention import (
+    AttentionBiasModeEnum,
+    select_bias_attention_function,
+)
 from ml_utils.components.utils import instantiate_norm_layer
 from ml_utils.torch_utils.types import BatchedMatrixTensor
 from ml_utils.utils import default
@@ -28,7 +27,7 @@ def unflatten_function(
 
 
 def to_headed_shape(x: th.Tensor, num_heads: int) -> th.Tensor:
-    batch_size, seq_length, num_features = x.shape
+    _batch_size, _seq_length, num_features = x.shape
     head_dim = num_features // num_heads
     return x.unflatten(-1, (num_heads, head_dim)).transpose(1, 2)  # (B, H, N, D)
 
@@ -65,6 +64,11 @@ class TriangleAttention(nn.Module):
         self._in_features = in_features
         self._config = config
 
+        self._bias_attention_mode = config.bias_attention_mode
+        self._bias_attention_function = select_bias_attention_function(
+            self._bias_attention_mode
+        )
+
         self._norm = instantiate_norm_layer(config.norm_type, in_features)
         self._qkv_proj = nn.Linear(in_features, 3 * in_features, bias=config.use_bias)
         self._out_proj = nn.Linear(in_features, in_features, bias=config.use_bias)
@@ -87,10 +91,13 @@ class TriangleAttention(nn.Module):
         return self._direction == "ending"
 
     @property
-    def use_flex_attention(self) -> bool:
-        # Somewhat surprisingly flex attention seems to be slower across various sizes.
-        # Likely due to overheads in re-shuffling dimensions.
-        return self._config.use_flex_attention
+    def attention_bias_mode(self) -> AttentionBiasModeEnum:
+        return self._bias_attention_mode
+
+    @attention_bias_mode.setter
+    def attention_bias_mode(self, mode: AttentionBiasModeEnum) -> None:
+        self._bias_attention_mode = mode
+        self._bias_attention_function = select_bias_attention_function(mode)
 
     def forward(
         self,
@@ -106,67 +113,46 @@ class TriangleAttention(nn.Module):
         Returns:
             BatchedMatrixTensor: Output tensor of shape (B, N, N, C)
         """
-        if self._config.use_flex_attention:
-            return self._flex_attention_forward(x, seq_lens)
-        return self._math_attention_forward(x, seq_lens)
+        x_norm = self._norm(x)
+        _batch_size, max_seq_len, *_ = x_norm.shape
 
-    def _flex_attention_forward(
-        self, x: BatchedMatrixTensor, seq_lens: th.Tensor
-    ) -> BatchedMatrixTensor:
-        """Flex-attention forward pass.
-
-        Args:
-            x: BatchedMatrixTensor: Input tensor of shape (B, N, N, C)
-            seq_lens: th.Tensor: Sequence lengths tensor of shape (B,)
-
-        Returns:
-            BatchedMatrixTensor: Output tensor of shape (B, N, N, C)
-        """
-        x = self._norm(x)
-        batch_size, max_seq_len, *_ = x.shape
+        # Flipping coordinates captures symmetry of starting/ending definitions.
         if self.should_flip_coordinates:
-            x = x.transpose(1, 2)
+            x_norm = einops.rearrange(x_norm, "b i j c -> b j i c")
 
-        q, k, v = th.chunk(self._qkv_proj(x), 3, dim=-1)
-        bias_proj = (
-            self._bias_proj(x)
-            .unsqueeze(1)
-            .repeat(1, max_seq_len, 1, 1, 1)
-            .reshape(
-                batch_size * max_seq_len,
-                max_seq_len,
-                max_seq_len,
-                self._config.num_heads,
-            )
-        )  # (B*N, N, N, H)
-        score_mod = create_score_mod(bias_proj)
-        gate = self._gate(x)
-
-        q_flat = self._to_headed_shape(
-            self._flatten_func(q), self._config.num_heads
-        )  # (B*N, H, N, C)
-        k_flat = self._to_headed_shape(self._flatten_func(k), self._config.num_heads)
-        v_flat = self._to_headed_shape(self._flatten_func(v), self._config.num_heads)
-
-        mask = self._construct_padding_mask(seq_lens, batch_size, max_seq_len)
-        attn_output = flex_attention(
-            q_flat,
-            k_flat,
-            v_flat,
-            score_mod=score_mod,
-            block_mask=mask,
+        q, k, v = th.chunk(self._qkv_proj(x_norm), 3, dim=-1)
+        # We're merging "head" into batch dimension, and using sequence "i" as head dimension instead
+        # This enables the triton kernel to effectively broadcast the bias tensor across all "i".
+        q_headed = einops.rearrange(
+            q, "b i j (h c) -> (b h) j i c", h=self._config.num_heads
         )
-        assert isinstance(attn_output, th.Tensor)
-        attn_output_normal = self._unflatten_func(
-            self._from_headed_shape(
-                attn_output,
+        k_headed = einops.rearrange(
+            k, "b i j (h c) -> (b h) j i c", h=self._config.num_heads
+        )
+        v_headed = einops.rearrange(
+            v, "b i j (h c) -> (b h) j i c", h=self._config.num_heads
+        )
+        bias_proj = einops.rearrange(self._bias_proj(x_norm), "b j k h -> (b h) 1 j k")
+
+        # # Bias applies coordinatewise differently depending on starting/ending node
+        # if self.should_flip_coordinates:
+        #     bias_proj = einops.rearrange(bias_proj, "b i j c -> b j i c")
+
+        gate = self._gate(x_norm)
+        attn_output = einops.rearrange(
+            self._bias_attention_function(
+                q=q_headed,
+                k=k_headed,
+                v=v_headed,
+                bias=bias_proj,
+                mask=self._construct_matrix_mask(seq_lens, max_seq_len),
             ),
-            batch_size,
-            max_seq_len,
+            "(b h) j i c -> b i j (h c)",
+            h=self._config.num_heads,
         )
-        output = self._out_proj(attn_output_normal * gate)
+        output = self._out_proj(attn_output * gate)
         if self.should_flip_coordinates:
-            output = output.transpose(1, 2)
+            output = einops.rearrange(output, "b i j c -> b j i c")
         return output
 
     # Attention implementations
@@ -241,39 +227,14 @@ class TriangleAttention(nn.Module):
         attn_output_normal = attn_output.permute(0, 2, 3, 1, 4).flatten(-2)
         return self._out_proj(attn_output_normal * gate)
 
-    # Private utility methods.
-    def _construct_padding_mask(
-        self,
-        seq_lens: th.Tensor,
-        batch_size: int,
-        max_seq_len: int,
-    ) -> BlockMask:
-        """Constructs a padding mask for variable-length sequences.
+    def _construct_matrix_mask(self, seq_lens: th.Tensor, max_seq_len) -> th.Tensor:
+        """Constructs the attention matrix mask."""
+        batch_size = seq_lens.shape[0]
+        valid = th.arange(max_seq_len, device=seq_lens.device).unsqueeze(
+            0
+        ) < seq_lens.unsqueeze(1)  # (batch_size, max_seq_len)
 
-        Args:
-            seq_lens: th.Tensor: Sequence lengths tensor of shape (B,)
-            batch_size: int: Batch size
-            max_seq_len: int: Maximum sequence length
-
-        Returns:
-            BlockMask: Padding mask for attention mechanism
-        """
-        extended_seq_lens = seq_lens.repeat_interleave(max_seq_len)
-
-        def mask_modifier(
-            batch_idx: th.Tensor,
-            _head_idx: th.Tensor,
-            _query_idx: th.Tensor,
-            kv_idx: th.Tensor,
-        ) -> th.Tensor:
-            length = extended_seq_lens[batch_idx]
-            return kv_idx < length
-
-        return create_block_mask(
-            mask_modifier,
-            batch_size * max_seq_len,
-            self._config.num_heads,
-            max_seq_len,
-            max_seq_len,
-            device=seq_lens.device,
-        )
+        valid = valid[:, None, None, :].expand(
+            batch_size, 1, max_seq_len, max_seq_len
+        )  # (B, 1, max_seq_len, max_seq_len)
+        return valid.repeat_interleave(self._config.num_heads, dim=0)

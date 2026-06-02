@@ -1,5 +1,5 @@
-import torch as th
 import jaxtyping as jt
+import torch as th
 
 
 def sinkhorn_knopp(
