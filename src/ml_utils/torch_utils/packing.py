@@ -267,6 +267,35 @@ def get_masked_cu_seqlens(
     return cumulative_number_of_masked_elements[cu_seqlens].to(dtype=th.int32)
 
 
+def get_packed_mean_aggregation(
+    packed_values: jt.Float[th.Tensor, " total_len ..."],
+    cu_seqlens: CulensTensor,
+) -> th.Tensor:
+    """Computes mean aggregation over packed sequences.
+
+    Args:
+        packed_values: Values to be aggregated along sequences. Shape (total_len, ...).
+        cu_seqlens: Cumulative sequence lengths. Shape (B+1,).
+
+    Returns:
+        th.Tensor: The mean aggregation over packed sequences.
+    """
+    lengths = th.diff(cu_seqlens)
+    cumsum = th.cumsum(packed_values, dim=0)
+
+    # prepend a zero row
+    cumsum = th.cat(
+        [th.zeros_like(cumsum[:1]), cumsum],
+        dim=0,
+    )
+    sums = cumsum[cu_seqlens[1:]] - cumsum[cu_seqlens[:-1]]
+    means = sums / lengths.view(
+        (-1,) + (1,) * (packed_values.ndim - 1)
+    )
+    return means
+
+
+
 def get_packed_mean_loss(
     packed_losses: jt.Float[th.Tensor, " total_len"],
     cu_seqlens: CulensTensor,
@@ -280,7 +309,6 @@ def get_packed_mean_loss(
     Returns:
         th.Tensor: The combined mean loss as a scalar tensor.
     """
-    lengths = th.diff(cu_seqlens)
-    lengths_expanded = th.repeat_interleave(lengths, lengths)
-    weighted_losses = th.einsum("n...,n->n...", packed_losses, 1.0 / lengths_expanded)
-    return th.sum(weighted_losses) / len(lengths)
+
+    weighted_losses = get_packed_mean_aggregation(packed_losses, cu_seqlens)
+    return th.sum(weighted_losses) / len(weighted_losses)

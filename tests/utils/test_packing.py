@@ -5,8 +5,14 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 from hypothesis.extra import numpy as hnp
 
-from ml_utils.torch_utils.packing import pack_tensors, unpack_tensors, pack_tensor, unpack_tensor
 from ml_utils.np_utils.packing import pack_arrays, unpack_arrays
+from ml_utils.torch_utils.packing import (
+    get_packed_mean_aggregation,
+    pack_tensor,
+    pack_tensors,
+    unpack_tensor,
+    unpack_tensors,
+)
 
 # Helpers & strategies -------------------------------------------------------
 
@@ -553,8 +559,8 @@ def test_unpack_arrays_equals_unpack_tensors(cu_and_packed):
 
     assert th.equal(mask1, mask2)
     assert th.allclose(batched1, batched2, rtol=1e-6, atol=1e-6)
-    
-    
+
+
 @given(
     B=batch_sizes,
     N=lengths,
@@ -590,3 +596,61 @@ def test_pack_arrays_equals_pack_tensors(B, N, F, data):
 
     assert th.equal(cu1, cu2)
     assert th.allclose(packed1, packed2, rtol=1e-6, atol=1e-6)
+
+
+def test_get_packed_mean_aggregation_scalar():
+    packed = th.tensor([1.0, 2.0, 3.0, 4.0, 5.0, 6.0])
+    cu_seqlens = th.tensor([0, 2, 5, 6], dtype=th.int32)
+
+    means = get_packed_mean_aggregation(packed, cu_seqlens)
+
+    expected = th.tensor([
+        1.5,  # mean([1, 2])
+        4.0,  # mean([3, 4, 5])
+        6.0,  # mean([6])
+    ])
+
+    assert th.allclose(means, expected)
+
+
+def test_get_packed_mean_aggregation_feature_tensor():
+    packed = th.tensor([
+        [1.0, 10.0],
+        [3.0, 30.0],
+        [5.0, 50.0],
+        [7.0, 70.0],
+        [9.0, 90.0],
+    ])
+
+    cu_seqlens = th.tensor([0, 2, 5], dtype=th.int32)
+
+    means = get_packed_mean_aggregation(packed, cu_seqlens)
+
+    expected = th.tensor([
+        [2.0, 20.0],
+        [7.0, 70.0],
+    ])
+
+    assert th.allclose(means, expected)
+
+
+@given(cu_and_packed=cu_seqlens_and_packed())
+def test_get_packed_mean_aggregation_matches_reference(cu_and_packed):
+    cu_seqlens, packed = cu_and_packed
+
+    expected = th.stack(
+        [
+            packed[start:end].mean(dim=0)
+            for start, end in zip(
+            cu_seqlens[:-1].tolist(),
+            cu_seqlens[1:].tolist(),
+            strict=False,
+        )
+        ],
+        dim=0,
+    )
+
+    actual = get_packed_mean_aggregation(packed, cu_seqlens)
+
+    assert actual.shape == expected.shape
+    assert th.allclose(actual, expected, rtol=1e-5, atol=1e-5)
