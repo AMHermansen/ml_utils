@@ -3,20 +3,21 @@ from typing import Literal
 import einops
 import torch as th
 from torch import nn
+from typing_extensions import override
 
 from ml_utils.components.attention._backends import (
     AttentionBiasMode,
     select_bias_attention_function,
 )
-from ml_utils.components.utils import instantiate_norm_layer
+from ml_utils.components.base import BaseComponent
 from ml_utils.torch_utils.types import BatchedMatrixTensor
 from ml_utils.utils import default
 
-from .utils import TriangleAttentionConfig
+from .utils import Dropout, TriangleAttentionConfig
 
 
 def flatten_function(x: BatchedMatrixTensor) -> th.Tensor:
-    batch_size, seq_length, seq_length, num_features = x.shape
+    batch_size, seq_length, _, num_features = x.shape
     return x.reshape(batch_size * seq_length, seq_length, num_features)
 
 
@@ -27,7 +28,7 @@ def unflatten_function(
 
 
 def to_headed_shape(x: th.Tensor, num_heads: int) -> th.Tensor:
-    _batch_size, _seq_length, num_features = x.shape
+    num_features = x.shape[-1]
     head_dim = num_features // num_heads
     return x.unflatten(-1, (num_heads, head_dim)).transpose(1, 2)  # (B, H, N, D)
 
@@ -36,12 +37,14 @@ def from_headed_shape(x: th.Tensor) -> th.Tensor:
     return x.transpose(1, 2).flatten(-2)  # (B, N, C)
 
 
-class TriangleAttention(nn.Module):
+class TriangleAttention(BaseComponent):
     """Triangle Attention module as described in AlphaFold3.
 
     Args:
-        in_features: Number of input (pair) features
-        config: Configuration for Triangle Attention
+        in_features: Number of input (pair) features.
+        direction: Direction of attention ("starting" or "ending" node).
+        dropout_probability: Probability for row/column dropout on the output.
+        config: Configuration for Triangle Attention.
     """
 
     def __init__(
@@ -49,14 +52,18 @@ class TriangleAttention(nn.Module):
         in_features: int,
         direction: Literal["starting", "ending"] = "starting",
         config: TriangleAttentionConfig | None = None,
+        dropout_probability: float = 0.0,
     ):
         """Instantiates Triangle Attention module.
 
         Args:
-            in_features: Number of input (pair) features
+            in_features: Number of input (pair) features.
             direction: Direction of attention ("starting" or "ending" node).
                 Follows naming from AlphaFold3.
-            config: Configuration for Triangle Attention
+            config: Configuration for Triangle Attention.
+            dropout_probability: Probability for axis-specific dropout applied to the
+                output before the residual addition. "starting" uses row dropout,
+                "ending" uses column dropout.
         """
         config = default(config, TriangleAttentionConfig())
         self._direction = direction
@@ -64,12 +71,11 @@ class TriangleAttention(nn.Module):
         self._in_features = in_features
         self._config = config
 
-        self._bias_attention_mode = config.bias_attention_mode
+        self._bias_attention_mode: AttentionBiasMode = config.bias_attention_mode
         self._bias_attention_function = select_bias_attention_function(
             self._bias_attention_mode
         )
 
-        self._norm = instantiate_norm_layer(config.norm_type, in_features)
         self._qkv_proj = nn.Linear(in_features, 3 * in_features, bias=config.use_bias)
         self._out_proj = nn.Linear(in_features, in_features, bias=config.use_bias)
 
@@ -78,6 +84,10 @@ class TriangleAttention(nn.Module):
             nn.Linear(in_features, in_features),
             nn.Sigmoid(),
         )
+        dropout_axis: Literal["row", "column"] = (
+            "row" if direction == "starting" else "column"
+        )
+        self._dropout = Dropout(probability=dropout_probability, axis=dropout_axis)
 
         self._flatten_func = flatten_function
         self._unflatten_func = unflatten_function
@@ -87,11 +97,25 @@ class TriangleAttention(nn.Module):
 
     # Properties
     @property
+    @override
+    def in_features(self) -> int:
+        """Number of input features."""
+        return self._in_features
+
+    @property
+    @override
+    def out_features(self) -> int:
+        """Number of output features."""
+        return self._in_features
+
+    @property
     def should_flip_coordinates(self) -> bool:
+        """Whether to transpose the spatial dimensions for ending-node attention."""
         return self._direction == "ending"
 
     @property
     def attention_bias_mode(self) -> AttentionBiasMode:
+        """Current attention bias backend."""
         return self._bias_attention_mode
 
     @attention_bias_mode.setter
@@ -103,26 +127,25 @@ class TriangleAttention(nn.Module):
         self,
         x: BatchedMatrixTensor,
         seq_lens: th.Tensor,
-    ):
+    ) -> BatchedMatrixTensor:
         """Forward pass of TriangleAttention.
 
         Args:
-            x: BatchedMatrixTensor: Input tensor of shape (B, N, N, C)
-            seq_lens: th.Tensor: Sequence lengths tensor of shape (B,)
+            x: Pre-normed input tensor of shape (B, N, N, C).
+            seq_lens: Sequence lengths tensor of shape (B,).
 
         Returns:
-            BatchedMatrixTensor: Output tensor of shape (B, N, N, C)
+            Output tensor of shape (B, N, N, C).
         """
-        x_norm = self._norm(x)
-        _batch_size, max_seq_len, *_ = x_norm.shape
+        max_seq_len = x.shape[1]
 
         # Flipping coordinates captures symmetry of starting/ending definitions.
         if self.should_flip_coordinates:
-            x_norm = einops.rearrange(x_norm, "b i j c -> b j i c")
+            x = einops.rearrange(x, "b i j c -> b j i c")
 
-        q, k, v = th.chunk(self._qkv_proj(x_norm), 3, dim=-1)
-        # We're merging "head" into batch dimension, and using sequence "i" as head dimension instead
-        # This enables the triton kernel to effectively broadcast the bias tensor across all "i".
+        q, k, v = th.chunk(self._qkv_proj(x), 3, dim=-1)
+        # Merge "head" into batch, use "i" as head dim so the triton kernel
+        # can broadcast the bias tensor across all i without extra copies.
         q_headed = einops.rearrange(
             q, "b i j (h c) -> (b h) j i c", h=self._config.num_heads
         )
@@ -132,13 +155,9 @@ class TriangleAttention(nn.Module):
         v_headed = einops.rearrange(
             v, "b i j (h c) -> (b h) j i c", h=self._config.num_heads
         )
-        bias_proj = einops.rearrange(self._bias_proj(x_norm), "b j k h -> (b h) 1 j k")
+        bias_proj = einops.rearrange(self._bias_proj(x), "b j k h -> (b h) 1 j k")
 
-        # # Bias applies coordinatewise differently depending on starting/ending node
-        # if self.should_flip_coordinates:
-        #     bias_proj = einops.rearrange(bias_proj, "b i j c -> b j i c")
-
-        gate = self._gate(x_norm)
+        gate = self._gate(x)
         attn_output = einops.rearrange(
             self._bias_attention_function(
                 q=q_headed,
@@ -153,22 +172,21 @@ class TriangleAttention(nn.Module):
         output = self._out_proj(attn_output * gate)
         if self.should_flip_coordinates:
             output = einops.rearrange(output, "b i j c -> b j i c")
-        return output
+        return self._dropout(output)
 
     # Attention implementations
     def _math_attention_forward(
         self,
         x: BatchedMatrixTensor,
         seq_lens: th.Tensor,
-    ):
+    ) -> BatchedMatrixTensor:
         """Alternative forward pass using mathematical definition."""
-        x_norm = self._norm(x)
-        _batch_size, max_seq_len, *_ = x_norm.shape
+        max_seq_len = x.shape[1]
 
-        q, k, v = th.chunk(self._qkv_proj(x_norm), 3, dim=-1)
-        bias = self._bias_proj(x_norm)
+        q, k, v = th.chunk(self._qkv_proj(x), 3, dim=-1)
+        bias = self._bias_proj(x)
         bias = bias.permute(0, 3, 1, 2)  # (B, H, N, N)
-        gate = self._gate(x_norm)
+        gate = self._gate(x)
 
         q_h = q.unflatten(-1, (self._config.num_heads, -1)).permute(
             0, 3, 1, 2, 4
@@ -203,12 +221,12 @@ class TriangleAttention(nn.Module):
             score_transformer_string,
             q_h,
             k_h,
-        ) / th.sqrt(th.tensor(q_h.shape[-1], device=x_norm.device, dtype=x_norm.dtype))
+        ) / th.sqrt(th.tensor(q_h.shape[-1], device=x.device, dtype=x.dtype))
         scores_with_bias = scores + bias
         mask = (
             (
                 th.arange(
-                    max_seq_len, device=x_norm.device, dtype=x_norm.dtype
+                    max_seq_len, device=x.device, dtype=x.dtype
                 ).unsqueeze(0)
                 >= seq_lens.unsqueeze(1)
             )
@@ -225,9 +243,12 @@ class TriangleAttention(nn.Module):
             v_h,
         )  # (B, H, N, N, D)
         attn_output_normal = attn_output.permute(0, 2, 3, 1, 4).flatten(-2)
-        return self._out_proj(attn_output_normal * gate)
+        output = self._out_proj(attn_output_normal * gate)
+        return self._dropout(output)
 
-    def _construct_matrix_mask(self, seq_lens: th.Tensor, max_seq_len) -> th.Tensor:
+    def _construct_matrix_mask(
+        self, seq_lens: th.Tensor, max_seq_len: int
+    ) -> th.Tensor:
         """Constructs the attention matrix mask."""
         batch_size = seq_lens.shape[0]
         valid = th.arange(max_seq_len, device=seq_lens.device).unsqueeze(
