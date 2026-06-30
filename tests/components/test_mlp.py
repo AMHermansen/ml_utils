@@ -1,11 +1,17 @@
 import pytest
 import torch as th
-import torch.nn as nn
-from hypothesis import given, strategies as st, assume, settings
+from hypothesis import assume, given, settings
+from hypothesis import strategies as st
 from hypothesis.strategies._internal.core import sampled_from
+from torch import nn
 
-from ml_utils.components import MLPBlock, MLP, MLPBlockConfig, MLPContextConfig, MLPConfig
-
+from ml_utils.components import (
+    MLP,
+    MLPBlock,
+    MLPBlockConfig,
+    MLPConfig,
+    MLPContextConfig,
+)
 
 # Shared strategies for hypothesis
 floats = st.floats(min_value=0.0, max_value=0.5, allow_nan=False, allow_infinity=False)

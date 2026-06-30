@@ -113,10 +113,12 @@ def _swiglu_fwd(
     M = x.numel() // original_shape[-1]
     x_2d = x.view(M, 2 * D)
     out_2d = th.empty((M, D), device=x.device, dtype=x.dtype)
-    grid = lambda meta: (
-        triton.cdiv(M, meta["BLOCK_M"]),
-        triton.cdiv(D, meta["BLOCK_D"]),
-    )
+
+    def grid(meta):
+        return (
+            triton.cdiv(M, meta["BLOCK_M"]),
+            triton.cdiv(D, meta["BLOCK_D"]),
+        )
     th.library.wrap_triton(_swiglu_fwd_kernel)[grid](
         x_2d,
         out_2d,
@@ -143,10 +145,12 @@ def _swiglu_bwd(
     x_2d = x.view(M, 2 * D)
     dout_2d = dout.contiguous().view(M, D)
     dx_2d = th.empty_like(x_2d)
-    grid = lambda meta: (
-        triton.cdiv(M, meta["BLOCK_M"]),
-        triton.cdiv(D, meta["BLOCK_D"]),
-    )
+
+    def grid(meta):
+        return (
+            triton.cdiv(M, meta["BLOCK_M"]),
+            triton.cdiv(D, meta["BLOCK_D"]),
+        )
     th.library.wrap_triton(_swiglu_bwd_kernel)[grid](
         x_2d,
         dout_2d,

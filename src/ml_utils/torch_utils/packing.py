@@ -289,11 +289,7 @@ def get_packed_mean_aggregation(
         dim=0,
     )
     sums = cumsum[cu_seqlens[1:]] - cumsum[cu_seqlens[:-1]]
-    means = sums / lengths.view(
-        (-1,) + (1,) * (packed_values.ndim - 1)
-    )
-    return means
-
+    return sums / lengths.view((-1,) + (1,) * (packed_values.ndim - 1))
 
 
 def get_packed_mean_loss(
@@ -309,6 +305,5 @@ def get_packed_mean_loss(
     Returns:
         th.Tensor: The combined mean loss as a scalar tensor.
     """
-
     weighted_losses = get_packed_mean_aggregation(packed_losses, cu_seqlens)
     return th.sum(weighted_losses) / len(weighted_losses)

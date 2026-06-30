@@ -10,7 +10,7 @@ def get_masked_cu_seqlens_naive_correct(
     cu_seqlens: CulensTensor,
     mask: th.Tensor,
 ) -> CulensTensor:
-    """Definitely correct naive implementation using loops"""
+    """Definitely correct naive implementation using loops."""
     result = []
     for i in range(len(cu_seqlens)):
         end_idx = cu_seqlens[i]
@@ -18,6 +18,7 @@ def get_masked_cu_seqlens_naive_correct(
         count = th.sum(mask[:end_idx].to(th.int32)).item()
         result.append(count)
     return th.tensor(result, dtype=th.int32, device=cu_seqlens.device)
+
 
 @given(
     batch_size=st.integers(min_value=1, max_value=20),

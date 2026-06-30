@@ -1,12 +1,11 @@
 import unittest
 
+import torch as th
 from hypothesis import given
 from hypothesis import strategies as st
 
 from ml_utils.torch_utils.misc import recurse_and_apply
 from ml_utils.torch_utils.sinkhorn_knopp import sinkhorn_knopp
-
-import torch as th
 
 
 class TestRecurseAndApply(unittest.TestCase):
@@ -197,6 +196,7 @@ class TestRecurseAndApply(unittest.TestCase):
 
         result = recurse_and_apply(value, double, int)
         assert result == value * 2
+
 
 class TestSinkhornKnopp(unittest.TestCase):
     @given(

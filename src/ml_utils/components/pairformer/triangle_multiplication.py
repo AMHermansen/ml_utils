@@ -108,8 +108,7 @@ class TriangleMultiplication(BaseComponent):
         mask = th.arange(x.size(1), device=seq_lens.device).unsqueeze(
             0
         ) < seq_lens.unsqueeze(1)
-        mask = mask.unsqueeze(1) & mask.unsqueeze(2)  # (batch_size, N, N)
-        return mask
+        return mask.unsqueeze(1) & mask.unsqueeze(2)  # (batch_size, N, N)
 
     @staticmethod
     def apply_mask(x: BatchedMatrixTensor, mask: th.Tensor) -> BatchedMatrixTensor:

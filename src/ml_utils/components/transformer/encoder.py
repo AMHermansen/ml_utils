@@ -7,6 +7,7 @@ from torch import nn
 from typing_extensions import override
 
 from ml_utils.components.base import BaseComponent
+from ml_utils.components.swiglu import SwiGLUBackends
 from ml_utils.torch_utils.misc import ParameterNoWeightDecay
 from ml_utils.torch_utils.packing import (
     prepend_tokens_to_packed_tensor,
@@ -15,7 +16,6 @@ from ml_utils.torch_utils.packing import (
 from ml_utils.torch_utils.types import CulensTensor, PackedTensor
 from ml_utils.utils import exists, maybe_add, maybe_subtract
 
-from ..swiglu import SwiGLUBackends
 from .encoder_block import TransformerEncoderBlock, TransformerEncoderBlockConfig
 
 PackedContextTensor: TypeAlias = jt.Float[th.Tensor, " packed_length context_dim"]

@@ -8,7 +8,6 @@ from lightning.pytorch.callbacks import Callback
 from typing_extensions import override
 
 if TYPE_CHECKING:
-    from lightning.pytorch import Trainer, LightningModule
     import lightning.pytorch as pl
 
 
@@ -73,10 +72,7 @@ def process_additional_params(prefix: str, **kwargs) -> list[str]:
     """
     params = []
     for key, value in kwargs.items():
-        if isinstance(value, str):
-            value_str = f'"{value}"'
-        else:
-            value_str = str(value)
+        value_str = f'"{value}"' if isinstance(value, str) else str(value)
         params.append(f"--{prefix}.{key}={value_str}")
     return params
 
@@ -114,15 +110,7 @@ def add_checkpoint_command(
         lightning.pytorch.callbacks.ModelCheckpoint
     """
     return " ".join(
-        [
-            "--trainer.callbacks+=lightning.pytorch.callbacks.ModelCheckpoint",
-            f"--trainer.callbacks.filename='{filename}'",
-            f"--trainer.callbacks.monitor={monitor}",
-            f"--trainer.callbacks.mode={mode}",
-            f"--trainer.callbacks.dirpath={dir_path!s}",
-            f"--trainer.callbacks.save_top_k={save_top_k}",
-        ]
-        + process_additional_params("trainer.callbacks", **kwargs)
+        ["--trainer.callbacks+=lightning.pytorch.callbacks.ModelCheckpoint", f"--trainer.callbacks.filename='{filename}'", f"--trainer.callbacks.monitor={monitor}", f"--trainer.callbacks.mode={mode}", f"--trainer.callbacks.dirpath={dir_path!s}", f"--trainer.callbacks.save_top_k={save_top_k}", *process_additional_params("trainer.callbacks", **kwargs)]
     )
 
 
@@ -154,13 +142,7 @@ def add_early_stopping_command(
         lightning.pytorch.callbacks.EarlyStopping
     """
     return " ".join(
-        [
-            "--trainer.callbacks+=lightning.pytorch.callbacks.EarlyStopping",
-            f"--trainer.callbacks.monitor={monitor}",
-            f"--trainer.callbacks.patience={patience}",
-            f"--trainer.callbacks.mode={mode}",
-        ]
-        + process_additional_params("trainer.callbacks", **kwargs)
+        ["--trainer.callbacks+=lightning.pytorch.callbacks.EarlyStopping", f"--trainer.callbacks.monitor={monitor}", f"--trainer.callbacks.patience={patience}", f"--trainer.callbacks.mode={mode}", *process_additional_params("trainer.callbacks", **kwargs)]
     )
 
 
@@ -182,11 +164,7 @@ def add_learning_rate_monitor_command(
         lightning.pytorch.callbacks.LearningRateMonitor
     """
     return " ".join(
-        [
-            "--trainer.callbacks+=lightning.pytorch.callbacks.LearningRateMonitor",
-            f"--trainer.callbacks.logging_interval={logging_interval}",
-        ]
-        + process_additional_params("trainer.callbacks", **kwargs)
+        ["--trainer.callbacks+=lightning.pytorch.callbacks.LearningRateMonitor", f"--trainer.callbacks.logging_interval={logging_interval}", *process_additional_params("trainer.callbacks", **kwargs)]
     )
 
 
@@ -215,14 +193,7 @@ def add_wandb_logger_command(
         [f"{tags_command_prefix}+='{tag}'" for tag in tags] if tags else ""
     )
     return " ".join(
-        [
-            f"--trainer.logger.class_path=lightning.pytorch.loggers.WandbLogger",
-            f"--trainer.logger.init_args.project={project}",
-            f"--trainer.logger.init_args.name={name}",
-            f"--trainer.logger.init_args.save_dir={save_dir}",
-            f"{tags_command}",
-        ]
-        + process_additional_params("trainer.logger.init_args", **kwargs)
+        ["--trainer.logger.class_path=lightning.pytorch.loggers.WandbLogger", f"--trainer.logger.init_args.project={project}", f"--trainer.logger.init_args.name={name}", f"--trainer.logger.init_args.save_dir={save_dir}", f"{tags_command}", *process_additional_params("trainer.logger.init_args", **kwargs)]
     )
 
 
@@ -237,7 +208,7 @@ def add_csv_logger_command(save_dir: Path) -> str:
         CSVLogger.
     """
     return " ".join([
-        f"--trainer.logger.class_path=lightning.pytorch.loggers.CSVLogger",
+        "--trainer.logger.class_path=lightning.pytorch.loggers.CSVLogger",
         f"--trainer.logger.init_args.save_dir={save_dir}",
-        f"--trainer.logger.init_args.name=csv_logs",
+        "--trainer.logger.init_args.name=csv_logs",
     ])

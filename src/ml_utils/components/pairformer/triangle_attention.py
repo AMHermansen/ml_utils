@@ -27,7 +27,7 @@ def unflatten_function(
 
 
 def to_headed_shape(x: th.Tensor, num_heads: int) -> th.Tensor:
-    batch_size, seq_length, num_features = x.shape
+    _batch_size, _seq_length, num_features = x.shape
     head_dim = num_features // num_heads
     return x.unflatten(-1, (num_heads, head_dim)).transpose(1, 2)  # (B, H, N, D)
 
@@ -114,7 +114,7 @@ class TriangleAttention(nn.Module):
             BatchedMatrixTensor: Output tensor of shape (B, N, N, C)
         """
         x_norm = self._norm(x)
-        batch_size, max_seq_len, *_ = x_norm.shape
+        _batch_size, max_seq_len, *_ = x_norm.shape
 
         # Flipping coordinates captures symmetry of starting/ending definitions.
         if self.should_flip_coordinates:

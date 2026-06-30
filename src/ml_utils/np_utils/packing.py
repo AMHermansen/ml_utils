@@ -1,5 +1,6 @@
-import numpy as np
 from typing import cast
+
+import numpy as np
 
 # Port of packing utilities from ml_utils.torch_utils.packing to numpy.
 

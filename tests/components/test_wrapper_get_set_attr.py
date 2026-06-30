@@ -76,14 +76,14 @@ class TestWrapper:
         wrapper.new_attribute = "new_value"
 
         # Verify it was set on the wrapped component, not the wrapper
-        assert hasattr(mock_component, 'new_attribute')
+        assert hasattr(mock_component, "new_attribute")
         assert mock_component.new_attribute == "new_value"
         assert wrapper.new_attribute is mock_component.new_attribute
 
     def test_local_attributes_preserved(self):
         """Test that local wrapper attributes are not delegated."""
         class CustomWrapper(Wrapper):
-            _local_attrs = Wrapper._base_local_attrs | {'some_value'}
+            _local_attrs = Wrapper._base_local_attrs | {"some_value"}
 
             def forward(self, x, *args, **kwargs):
                 return self.wrapped_component.forward(x, *args, **kwargs)
@@ -103,7 +103,7 @@ class TestWrapper:
         """Test that method calls are properly delegated."""
         mock_component = Mock()
         wrapper = MockWrapper(mock_component)
-        result = wrapper.compute_something(5, extra_param=True)
+        wrapper.compute_something(5, extra_param=True)
 
     def test_nonexistent_attribute_handling(self):
         """Test that AttributeError is raised for nonexistent attributes."""
@@ -123,7 +123,7 @@ class TestWrapper:
 
         # Can't instantiate abstract class directly
         with pytest.raises(TypeError):
-            wrapper = Wrapper(mock_component)
+            Wrapper(mock_component)
 
     def test_complex_attribute_interaction(self):
         """Test complex interaction between wrapper and wrapped component attributes."""
@@ -196,7 +196,7 @@ class TestWrapper:
         """Test that _local_attrs class variable works correctly."""
         # Test that subclasses can extend local_attrs
         class ExtendedWrapper(Wrapper):
-            _local_attrs = Wrapper._base_local_attrs | {'extended_attr'}
+            _local_attrs = Wrapper._base_local_attrs | {"extended_attr"}
 
             def forward(self, x, *args, **kwargs):
                 return self.wrapped_component.forward(x, *args, **kwargs)
@@ -209,7 +209,7 @@ class TestWrapper:
 
         # Verify it was set locally, not delegated
         assert extended_wrapper.extended_attr == "local_value"
-        assert not hasattr(mock_component, 'extended_attr')
+        assert not hasattr(mock_component, "extended_attr")
 
         # Test that normal attributes are still delegated
         extended_wrapper.delegated_attr = "delegated_value"

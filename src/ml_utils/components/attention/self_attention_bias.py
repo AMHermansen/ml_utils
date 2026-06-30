@@ -5,9 +5,6 @@ from typing import TypeAlias
 import torch as th
 from einops.layers.torch import Rearrange
 from torch import nn
-from torch.nn.attention.flex_attention import (
-    flex_attention,
-)
 from typing_extensions import override
 
 from ml_utils.components.attention import (
@@ -21,9 +18,6 @@ from ml_utils.torch_utils.types import (
 )
 from ml_utils.utils import default, exists
 
-from ._utils import (
-    create_score_mod,
-)
 from .attention_config import BiasAttentionConfig
 
 ScoreModSignature: TypeAlias = Callable[
@@ -175,5 +169,5 @@ class SelfAttentionBias(BaseComponent):
 
     def _create_attention_mask(self, mask: th.Tensor) -> th.Tensor:
         """Creates attention mask from seqlen mask."""
-        batch_size, seq_len = mask.shape
+        _batch_size, seq_len = mask.shape
         return mask.unsqueeze(1).unsqueeze(2).expand(-1, -1, seq_len, -1).contiguous()

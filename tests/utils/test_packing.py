@@ -55,7 +55,7 @@ def cu_seqlens_and_packed(draw, batch_min=1, batch_max=4, len_min=1, len_max=6):
     F = draw(st.integers(min_value=1, max_value=5))
 
     # packed shape is (T, *extra_dims, F)
-    shape = (T,) + extra_dims + (F,)
+    shape = (T, *extra_dims, F)
 
     # draw numpy array for packed values
     arr = draw(
@@ -120,7 +120,7 @@ def cu_seqlens_and_packed_list(
             draw(st.integers(min_value=1, max_value=4)) for _ in range(extra_ndims)
         )
         F = draw(st.integers(min_value=1, max_value=5))
-        shape = (T,) + extra_dims + (F,)
+        shape = (T, *extra_dims, F)
         arr = draw(
             hnp.arrays(
                 dtype=np.float32,
@@ -147,8 +147,7 @@ def cu_seqlens_and_packed_list(
 )
 @settings(deadline=10_000)
 def test_pack_unpack_roundtrip_single_tensor(B, N, F, feature_like_dimensions, data):
-    """
-    Generate a random mask and a random (B,N,F) tensor, pack it and then unpack.
+    """Generate a random mask and a random (B,N,F) tensor, pack it and then unpack.
     After round-trip, the unpacked batched tensor should match the original at mask positions,
     and be zero where mask is False.
     """
@@ -218,9 +217,7 @@ def test_pack_unpack_roundtrip_single_tensor(B, N, F, feature_like_dimensions, d
 )
 @settings(deadline=10_000)
 def test_pack_unpack_roundtrip_multiple_tensors(B, N, F, data):
-    """
-    Test pack/unpack roundtrip with multiple tensors (two tensors with same shapes).
-    """
+    """Test pack/unpack roundtrip with multiple tensors (two tensors with same shapes)."""
     mask_np = data.draw(
         hnp.arrays(dtype=np.bool_, shape=(B, N), elements=st.booleans()),
         label="mask_multi",
@@ -259,9 +256,7 @@ def test_pack_unpack_roundtrip_multiple_tensors(B, N, F, data):
     data=st.data(),
 )
 def test_pack_raises_on_1d_tensor(B, N, F, data):
-    """
-    pack_tensors should raise ValueError if a tensor with fewer than 2 dims is passed.
-    """
+    """pack_tensors should raise ValueError if a tensor with fewer than 2 dims is passed."""
     mask_np = data.draw(
         hnp.arrays(dtype=np.bool_, shape=(B, N), elements=st.booleans())
     )
@@ -284,9 +279,7 @@ def test_pack_raises_on_1d_tensor(B, N, F, data):
     data=st.data(),
 )
 def test_pack_raises_on_shape_mismatch(B, N, F, data):
-    """
-    pack_tensors should raise ValueError if mask's first two dims don't match tensor's first two dims.
-    """
+    """pack_tensors should raise ValueError if mask's first two dims don't match tensor's first two dims."""
     mask_np = data.draw(
         hnp.arrays(dtype=np.bool_, shape=(B, N), elements=st.booleans())
     )
@@ -306,9 +299,7 @@ def test_pack_raises_on_shape_mismatch(B, N, F, data):
 
 
 def test_unpack_max_length_padding_behavior():
-    """
-    Explicit test: ensure that specifying max_length pads to that length, and mask is generated accordingly.
-    """
+    """Explicit test: ensure that specifying max_length pads to that length, and mask is generated accordingly."""
     # small deterministic example
     mask = th.tensor([[True, True, False], [True, False, False]])
     batched = th.tensor([[[1.0], [2.0], [0.0]], [[3.0], [0.0], [0.0]]])  # shape (2,3,1)
@@ -330,9 +321,7 @@ def test_unpack_max_length_padding_behavior():
 
 @given(cu_and_packed=cu_seqlens_and_packed())
 def test_unpack_then_pack_roundtrip_single_tensor(cu_and_packed):
-    """
-    Generate (cu_seqlens, packed) -> unpack -> pack -> assert returned cu_seqlens and packed match original.
-    """
+    """Generate (cu_seqlens, packed) -> unpack -> pack -> assert returned cu_seqlens and packed match original."""
     cu_seqlens, packed = cu_and_packed
     # unpack -> returns mask (B, L) and batched (B, L, *feat)
     mask, (batched,) = unpack_tensors(cu_seqlens, packed, max_length=None)
@@ -350,8 +339,7 @@ def test_unpack_then_pack_roundtrip_single_tensor(cu_and_packed):
 
 @given(cu_and_packed=cu_seqlens_and_packed())
 def test_unpack_then_pack_roundtrip_with_explicit_max_length(cu_and_packed):
-    """
-    When unpack is called with a larger explicit max_length, packing the unpacked result
+    """When unpack is called with a larger explicit max_length, packing the unpacked result
     should still reproduce the canonical cu_seqlens and packed tensors.
     """
     cu_seqlens, packed = cu_and_packed
@@ -372,9 +360,7 @@ def test_unpack_then_pack_roundtrip_with_explicit_max_length(cu_and_packed):
 
 @given(cu_and_packed=cu_seqlens_and_two_packed())
 def test_unpack_then_pack_roundtrip_multiple_tensors(cu_and_packed):
-    """
-    For two packed tensors sharing the same cu_seqlens, unpack then pack should reproduce both packed tensors.
-    """
+    """For two packed tensors sharing the same cu_seqlens, unpack then pack should reproduce both packed tensors."""
     cu_seqlens, packed1, packed2 = cu_and_packed
     mask, (batched1, batched2) = unpack_tensors(
         cu_seqlens, packed1, packed2, max_length=None
@@ -392,9 +378,7 @@ def test_unpack_then_pack_roundtrip_multiple_tensors(cu_and_packed):
 
 
 def test_small_deterministic_unpack_pack():
-    """
-    Deterministic small example sanity check.
-    """
+    """Deterministic small example sanity check."""
     # two examples: lengths 3 and 2 -> cu_seqlens [0,3,5]
     cu = th.tensor([0, 3, 5], dtype=th.int32)
     packed = th.tensor([[1.0], [2.0], [3.0], [4.0], [5.0]])  # shape (5,1)
@@ -409,8 +393,7 @@ def test_small_deterministic_unpack_pack():
 
 @given(cu_and_packed_list=cu_seqlens_and_packed_list())
 def test_unpack_then_pack_roundtrip_varied_tensors(cu_and_packed_list):
-    """
-    For multiple packed tensors that share the same cu_seqlens but have different trailing shapes,
+    """For multiple packed tensors that share the same cu_seqlens but have different trailing shapes,
     unpack -> pack should reproduce the original cu_seqlens and all packed tensors.
     """
     cu_seqlens, packed_list = cu_and_packed_list
@@ -439,9 +422,7 @@ def test_unpack_then_pack_roundtrip_varied_tensors(cu_and_packed_list):
     F=st.integers(1, 5),
 )
 def test_pack_raises_on_mask_tensor_first_two_dim_mismatch(B, N, F):
-    """
-    pack_tensors should raise ValueError if mask's first two dims don't match a tensor's first two dims.
-    """
+    """pack_tensors should raise ValueError if mask's first two dims don't match a tensor's first two dims."""
     mask = th.zeros((B, N), dtype=th.bool)
     # Create a tensor with mismatching batch (B+1) dimension
     wrong = th.randn((B + 1, N, F))
@@ -460,8 +441,7 @@ def test_pack_raises_on_mask_tensor_first_two_dim_mismatch(B, N, F):
     F=st.integers(1, 5),
 )
 def test_pack_accepts_tensors_with_different_trailing_shapes(B, N, F):
-    """
-    Verify pack_tensors accepts multiple tensors that only need to match in the first two dims
+    """Verify pack_tensors accepts multiple tensors that only need to match in the first two dims
     and can have different trailing feature shapes.
     """
     mask = th.ones((B, N), dtype=th.bool)
@@ -491,9 +471,7 @@ def test_pack_accepts_tensors_with_different_trailing_shapes(B, N, F):
 
 @given(cu_and_packed=cu_seqlens_and_packed())
 def test_unpack_tensor_equals_unpack_tensors(cu_and_packed):
-    """
-    Test that unpack_tensor produces the same result as unpack_tensors for a single tensor.
-    """
+    """Test that unpack_tensor produces the same result as unpack_tensors for a single tensor."""
     cu_seqlens, packed = cu_and_packed
     print(cu_seqlens.shape)
     print(packed.shape)
@@ -504,7 +482,6 @@ def test_unpack_tensor_equals_unpack_tensors(cu_and_packed):
     assert th.allclose(batched1, batched2, rtol=1e-6, atol=1e-6)
 
 
-
 @given(
     B=batch_sizes,
     N=lengths,
@@ -512,9 +489,7 @@ def test_unpack_tensor_equals_unpack_tensors(cu_and_packed):
     data=st.data(),
 )
 def test_pack_tensor_equals_pack_tensors(B, N, F, data):
-    """
-    Test that pack_tensor produces the same result as pack_tensors for a single tensor.
-    """
+    """Test that pack_tensor produces the same result as pack_tensors for a single tensor."""
     mask_np = data.draw(
         hnp.arrays(dtype=np.bool_, shape=(B, N), elements=st.booleans())
     )
@@ -545,9 +520,7 @@ def test_pack_tensor_equals_pack_tensors(B, N, F, data):
 
 @given(cu_and_packed=cu_seqlens_and_packed())
 def test_unpack_arrays_equals_unpack_tensors(cu_and_packed):
-    """
-    Test that unpack_arrays produces the same result as unpack_tensors for a single tensor.
-    """
+    """Test that unpack_arrays produces the same result as unpack_tensors for a single tensor."""
     cu_seqlens, packed = cu_and_packed
     mask1, (batched1,) = unpack_tensors(cu_seqlens, packed, max_length=None)
     # Convert to numpy
@@ -568,9 +541,7 @@ def test_unpack_arrays_equals_unpack_tensors(cu_and_packed):
     data=st.data(),
 )
 def test_pack_arrays_equals_pack_tensors(B, N, F, data):
-    """
-    Test that pack_arrays produces the same result as pack_tensors for a single tensor.
-    """
+    """Test that pack_arrays produces the same result as pack_tensors for a single tensor."""
     mask_np = data.draw(
         hnp.arrays(dtype=np.bool_, shape=(B, N), elements=st.booleans())
     )

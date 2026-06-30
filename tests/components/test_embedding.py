@@ -104,7 +104,7 @@ class TestFourierEmbedding:
         x = th.randn(*shape)
 
         output = embedding(x)
-        expected_shape = shape + (num_frequencies,)
+        expected_shape = (*shape, num_frequencies)
         assert output.shape == expected_shape
 
 
@@ -233,7 +233,7 @@ class TestCosineEmbedding:
         )
 
         x = th.tensor([[0.5]])
-        output = embedding(x)
+        embedding(x)
 
         # Check that frequencies are computed correctly
         if scheme in {"linear", "lin"}:

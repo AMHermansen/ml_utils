@@ -95,8 +95,8 @@ class TestQKVLinear:
         # Check that weights were correctly split
         out_each = in_features
         expected_w_q = original_weight[:out_each]
-        expected_w_k = original_weight[out_each:out_each*2]
-        expected_w_v = original_weight[out_each*2:]
+        expected_w_k = original_weight[out_each:out_each * 2]
+        expected_w_v = original_weight[out_each * 2:]
 
         th.testing.assert_close(module._q_linear.weight.data, expected_w_q)
         th.testing.assert_close(module._k_linear.weight.data, expected_w_k)
@@ -104,8 +104,8 @@ class TestQKVLinear:
 
         if bias:
             expected_b_q = original_bias[:out_each]
-            expected_b_k = original_bias[out_each:out_each*2]
-            expected_b_v = original_bias[out_each*2:]
+            expected_b_k = original_bias[out_each:out_each * 2]
+            expected_b_v = original_bias[out_each * 2:]
 
             th.testing.assert_close(module._q_linear.bias.data, expected_b_q)
             th.testing.assert_close(module._k_linear.bias.data, expected_b_k)
