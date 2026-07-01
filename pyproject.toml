@@ -36,6 +36,7 @@ triton = [
 [dependency-groups]
 dev = [
     "hypothesis>=6.140.3",
+    "jsonargparse[signatures]>=4.49.0",
     "pyright[nodejs]>=1.1.406",
     "pytest>=8.4.2",
     "ruff>=0.14.1",

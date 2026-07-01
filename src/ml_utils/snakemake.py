@@ -1,10 +1,18 @@
 """Module containing functionality to help with Snakemake workflows."""
 
+import inspect
+from collections.abc import Mapping
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from lightning.pytorch.callbacks import Callback
+from lightning.pytorch.callbacks import (
+    Callback,
+    EarlyStopping,
+    LearningRateMonitor,
+    ModelCheckpoint,
+)
+from lightning.pytorch.loggers import CSVLogger, WandbLogger
 from typing_extensions import override
 
 if TYPE_CHECKING:
@@ -77,11 +85,79 @@ def process_additional_params(prefix: str, **kwargs) -> list[str]:
     return params
 
 
+def _unknown_constructor_kwargs(cls: type, kwargs: Mapping[str, object]) -> set[str]:
+    """Return the kwarg names not accepted by the class constructor."""
+    parameters = inspect.signature(cls.__init__).parameters.values()
+    if any(param.kind is param.VAR_KEYWORD for param in parameters):
+        return set()
+    valid_names = {param.name for param in parameters if param.name != "self"}
+    return set(kwargs) - valid_names
+
+
+def build_class_command(key: str, cls: type, append: bool = True, /, **kwargs) -> str:
+    """Builds a LightningCLI override string that instantiates a class at a config path.
+
+    The class import path is derived by reflection from ``cls``, and the keyword
+    arguments are formatted as LightningCLI constructor overrides. ``key``, ``cls``,
+    and ``append`` are positional-only so that a constructor argument named ``key``,
+    ``cls``, or ``append`` cannot collide with this function's own parameters.
+
+    Args:
+        key: The jsonargparse config target, e.g. "trainer.callbacks" or
+            "trainer.logger".
+        cls: The class to instantiate; its import path is derived from
+            ``cls.__module__`` and ``cls.__name__``.
+        append: If True, emit the list-append form (``--key+=path`` with parameters
+            under ``--key.<param>``), used for list fields such as callbacks. If False,
+            emit the single-assign form (``--key.class_path=path`` with parameters under
+            ``--key.init_args.<param>``), used for single-object fields such as the
+            logger.
+        **kwargs: Constructor arguments for ``cls``, validated against its ``__init__``
+            signature and formatted as LightningCLI overrides.
+
+    Returns:
+        A command string to be used in a Snakemake workflow for instantiating ``cls``.
+
+    Raises:
+        TypeError: If a keyword argument is not accepted by the ``cls`` constructor
+            (unless the constructor accepts arbitrary keyword arguments).
+    """
+    unknown = _unknown_constructor_kwargs(cls, kwargs)
+    if unknown:
+        raise TypeError(
+            f"{cls.__name__} does not accept constructor argument(s): "
+            f"{', '.join(sorted(unknown))}"
+        )
+    class_path = f"{cls.__module__}.{cls.__name__}"
+    if append:
+        parts = [f"--{key}+={class_path}"]
+        param_prefix = key
+    else:
+        parts = [f"--{key}.class_path={class_path}"]
+        param_prefix = f"{key}.init_args"
+    parts.extend(process_additional_params(param_prefix, **kwargs))
+    return " ".join(parts)
+
+
 def add_snakemake_confirm_callback_command(output_file: str | Path) -> str:
-    return " ".join([
-        f"--trainer.callbacks+={SnakemakeConfirmFinish.__module__}.{SnakemakeConfirmFinish.__name__}",
-        f"--trainer.callbacks.output_file={output_file}",
-    ])
+    """Generates a command string to add the SnakemakeConfirmFinish callback.
+
+    Args:
+        output_file: The path to the output file that signals completion.
+
+    Returns:
+        A command string to be used in a Snakemake workflow for adding the
+        SnakemakeConfirmFinish callback.
+
+    See Also:
+        SnakemakeConfirmFinish
+    """
+    return build_class_command(
+        "trainer.callbacks",
+        SnakemakeConfirmFinish,
+        True,
+        output_file=output_file,
+    )
 
 
 def add_checkpoint_command(
@@ -92,7 +168,7 @@ def add_checkpoint_command(
     save_top_k: int = 3,
     **kwargs,
 ) -> str:
-    """Generates a command string to add a ModelCheckpoint callback to a Snakemake workflow.
+    """Builds a Snakemake command string adding a ModelCheckpoint callback.
 
     Args:
         dir_path: The directory path where checkpoints will be saved.
@@ -100,7 +176,7 @@ def add_checkpoint_command(
         mode: The mode for monitoring ('min' or 'max').
         filename: The filename template for saved checkpoints.
         save_top_k: The number of top checkpoints to save.
-        **kwargs: Additional keyword arguments to pass to the ModelCheckpoint callback.
+        **kwargs: Additional keyword arguments passed to the ModelCheckpoint callback.
 
     Returns:
         A command string to be used in a Snakemake workflow for adding the
@@ -109,8 +185,16 @@ def add_checkpoint_command(
     See Also:
         lightning.pytorch.callbacks.ModelCheckpoint
     """
-    return " ".join(
-        ["--trainer.callbacks+=lightning.pytorch.callbacks.ModelCheckpoint", f"--trainer.callbacks.filename='{filename}'", f"--trainer.callbacks.monitor={monitor}", f"--trainer.callbacks.mode={mode}", f"--trainer.callbacks.dirpath={dir_path!s}", f"--trainer.callbacks.save_top_k={save_top_k}", *process_additional_params("trainer.callbacks", **kwargs)]
+    return build_class_command(
+        "trainer.callbacks",
+        ModelCheckpoint,
+        True,
+        dirpath=dir_path,
+        monitor=monitor,
+        mode=mode,
+        filename=filename,
+        save_top_k=save_top_k,
+        **kwargs,
     )
 
 
@@ -126,11 +210,11 @@ def add_early_stopping_command(
     mode: str = "min",
     **kwargs,
 ) -> str:
-    """Generates a command string to add an EarlyStopping callback to a Snakemake workflow.
+    """Builds a command string adding an EarlyStopping callback to a Snakemake workflow.
 
     Args:
         monitor: The metric name to monitor for early stopping.
-        patience: The number of epochs with no improvement after which training will be stopped.
+        patience: Number of epochs with no improvement after which training stops.
         mode: The mode for monitoring ('min' or 'max').
         **kwargs: Additional keyword arguments to pass to the EarlyStopping callback.
 
@@ -141,8 +225,14 @@ def add_early_stopping_command(
     See Also:
         lightning.pytorch.callbacks.EarlyStopping
     """
-    return " ".join(
-        ["--trainer.callbacks+=lightning.pytorch.callbacks.EarlyStopping", f"--trainer.callbacks.monitor={monitor}", f"--trainer.callbacks.patience={patience}", f"--trainer.callbacks.mode={mode}", *process_additional_params("trainer.callbacks", **kwargs)]
+    return build_class_command(
+        "trainer.callbacks",
+        EarlyStopping,
+        True,
+        monitor=monitor,
+        patience=patience,
+        mode=mode,
+        **kwargs,
     )
 
 
@@ -150,11 +240,11 @@ def add_learning_rate_monitor_command(
     logging_interval: str = "step",
     **kwargs,
 ) -> str:
-    """Generates a command string to add a LearningRateMonitor callback to a Snakemake workflow.
+    """Builds a Snakemake command string adding a LearningRateMonitor callback.
 
     Args:
-        logging_interval: The interval at which to log the learning rate ('step' or 'epoch').
-        **kwargs: Additional keyword arguments to pass to the LearningRateMonitor callback.
+        logging_interval: Interval at which to log the learning rate ('step'/'epoch').
+        **kwargs: Extra keyword arguments passed to the LearningRateMonitor callback.
 
     Returns:
         A command string to be used in a Snakemake workflow for adding the
@@ -163,8 +253,12 @@ def add_learning_rate_monitor_command(
     See Also:
         lightning.pytorch.callbacks.LearningRateMonitor
     """
-    return " ".join(
-        ["--trainer.callbacks+=lightning.pytorch.callbacks.LearningRateMonitor", f"--trainer.callbacks.logging_interval={logging_interval}", *process_additional_params("trainer.callbacks", **kwargs)]
+    return build_class_command(
+        "trainer.callbacks",
+        LearningRateMonitor,
+        True,
+        logging_interval=logging_interval,
+        **kwargs,
     )
 
 
@@ -188,13 +282,21 @@ def add_wandb_logger_command(
         A command string to be used in a Snakemake workflow for adding the
         WandbLogger.
     """
-    tags_command_prefix = "--trainer.logger.init_args.tags"
+    base_command = build_class_command(
+        "trainer.logger",
+        WandbLogger,
+        False,
+        project=project,
+        name=name,
+        save_dir=save_dir,
+        **kwargs,
+    )
+    if not tags:
+        return base_command
     tags_command = " ".join(
-        [f"{tags_command_prefix}+='{tag}'" for tag in tags] if tags else ""
+        f"--trainer.logger.init_args.tags+='{tag}'" for tag in tags
     )
-    return " ".join(
-        ["--trainer.logger.class_path=lightning.pytorch.loggers.WandbLogger", f"--trainer.logger.init_args.project={project}", f"--trainer.logger.init_args.name={name}", f"--trainer.logger.init_args.save_dir={save_dir}", f"{tags_command}", *process_additional_params("trainer.logger.init_args", **kwargs)]
-    )
+    return f"{base_command} {tags_command}"
 
 
 def add_csv_logger_command(save_dir: Path) -> str:
@@ -207,8 +309,10 @@ def add_csv_logger_command(save_dir: Path) -> str:
         A command string to be used in a Snakemake workflow for adding the
         CSVLogger.
     """
-    return " ".join([
-        "--trainer.logger.class_path=lightning.pytorch.loggers.CSVLogger",
-        f"--trainer.logger.init_args.save_dir={save_dir}",
-        "--trainer.logger.init_args.name=csv_logs",
-    ])
+    return build_class_command(
+        "trainer.logger",
+        CSVLogger,
+        False,
+        save_dir=save_dir,
+        name="csv_logs",
+    )
