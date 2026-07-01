@@ -1,5 +1,6 @@
 from .attention import PackedSelfAttention
 from .embedding import CosineEmbedding, FourierEmbedding
+from .mixture_density import MixtureDensityConfig, MixtureOfGaussians
 from .mlp import MLP, MLPBlock, MLPBlockConfig, MLPConfig, MLPContextConfig
 from .swiglu import SwiGLU, SwiGLUMLP
 from .transformer import (
@@ -32,6 +33,8 @@ __all__ = [
     "MLPBlockConfig",
     "MLPConfig",
     "MLPContextConfig",
+    "MixtureDensityConfig",
+    "MixtureOfGaussians",
     "PackedSelfAttention",
     "Residual",
     "ResidualConfig",

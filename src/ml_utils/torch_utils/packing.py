@@ -181,8 +181,8 @@ def prepend_tokens_to_packed_tensor(
         tokens: The tokens to prepend. Shape (n_tokens, *feature_dims).
 
     Returns:
-        tuple[PackedTensor, CulensTensor]: The new packed sequence and updated cumulative
-            sequence lengths.
+        tuple[PackedTensor, CulensTensor]: The new packed sequence and updated
+            cumulative sequence lengths.
     """
     assert is_increasing_sequence(cu_seqlens), (
         "cu_seqlens must be an increasing sequence"
@@ -221,7 +221,8 @@ def remove_tokens_from_packed_tensor(
         n_tokens: The number of tokens to remove from the start of each sequence.
 
     Returns:
-        tuple[PackedTensor, CulensTensor]: The new packed sequence and updated cumulative sequence lengths
+        tuple[PackedTensor, CulensTensor]: The new packed sequence and updated
+            cumulative sequence lengths.
     """
     assert is_increasing_sequence(cu_seqlens), (
         "cu_seqlens must be an increasing sequence"
@@ -240,6 +241,106 @@ def remove_tokens_from_packed_tensor(
         "cu_seqlens must be an increasing sequence"
     )
     return new_packed_tensor, new_cu_seqlens
+
+
+def remove_last_tokens_from_packed_tensor(
+    packed_tensor: jt.Float[th.Tensor, " total_len *feature_dims"],
+    cu_seqlens: CulensTensor,
+    n_tokens: int = 1,
+) -> tuple[GeneralPackedTensor, CulensTensor]:
+    """Removes tokens from the end of each sequence in a packed tensor.
+
+    Mirror of `remove_tokens_from_packed_tensor`, which strips tokens from the start.
+
+    Args:
+        packed_tensor: The input packed sequence. Shape (total_len, *feature_dims).
+        cu_seqlens: The cumulative sequence lengths. Shape (batch_size + 1,).
+        n_tokens: The number of tokens to remove from the end of each sequence.
+
+    Returns:
+        tuple[PackedTensor, CulensTensor]: The new packed sequence and updated
+            cumulative sequence lengths.
+
+    Raises:
+        ValueError: If removing `n_tokens` would leave any sequence empty.
+    """
+    assert is_increasing_sequence(cu_seqlens), (
+        "cu_seqlens must be an increasing sequence"
+    )
+    lengths = th.diff(cu_seqlens)
+    if bool((lengths - n_tokens < 1).any()):
+        raise ValueError(
+            f"Cannot remove {n_tokens} trailing tokens; it would leave a sequence with "
+            f"fewer than one token (minimum length is {int(lengths.min().item())})."
+        )
+    _mask, (unpacked_tensors,) = unpack_tensors(cu_seqlens, packed_tensor)
+    max_len = unpacked_tensors.shape[1]
+    new_lengths = lengths - n_tokens
+    positions = th.arange(max_len, device=cu_seqlens.device).unsqueeze(0)
+    keep = positions < new_lengths.unsqueeze(1)
+    new_cu_seqlens, (new_packed_tensor,) = pack_tensors(keep, unpacked_tensors)
+    assert is_increasing_sequence(new_cu_seqlens), (
+        "cu_seqlens must be an increasing sequence"
+    )
+    return new_packed_tensor, new_cu_seqlens
+
+
+def get_packed_position_ids(
+    cu_seqlens: CulensTensor,
+) -> jt.Int[th.Tensor, " total_seqlen"]:
+    """Compute per-token position indices that reset at each sequence boundary.
+
+    For ``cu_seqlens = [0, 3, 5]`` this returns ``[0, 1, 2, 0, 1]``.
+
+    Args:
+        cu_seqlens: The cumulative sequence lengths. Shape (batch_size + 1,).
+
+    Returns:
+        Int tensor of shape (total_seqlen,) giving the 0-based index of each token
+        within its own sequence.
+    """
+    assert is_increasing_sequence(cu_seqlens), (
+        "cu_seqlens must be an increasing sequence"
+    )
+    lengths = th.diff(cu_seqlens)
+    total = int(cu_seqlens[-1].item())
+    arange = th.arange(total, device=cu_seqlens.device)
+    segment_starts = th.repeat_interleave(cu_seqlens[:-1], lengths)
+    return (arange - segment_starts).to(th.long)
+
+
+def get_packed_permutation(
+    cu_seqlens: CulensTensor,
+    generator: th.Generator | None = None,
+) -> jt.Int[th.Tensor, " total_seqlen"]:
+    """Compute a gather index that randomly permutes tokens within each sequence.
+
+    Indexing a packed tensor with the returned index (``packed[perm]``) applies an
+    independent random permutation to each sequence while leaving `cu_seqlens`
+    unchanged (segment boundaries are preserved).
+
+    Args:
+        cu_seqlens: The cumulative sequence lengths. Shape (batch_size + 1,).
+        generator: Optional random generator. If provided it must live on the same
+            device as `cu_seqlens`.
+
+    Returns:
+        Int gather index of shape (total_seqlen,).
+    """
+    assert is_increasing_sequence(cu_seqlens), (
+        "cu_seqlens must be an increasing sequence"
+    )
+    lengths = th.diff(cu_seqlens)
+    total = int(cu_seqlens[-1].item())
+    batch_size = len(cu_seqlens) - 1
+    segment_ids = th.repeat_interleave(
+        th.arange(batch_size, device=cu_seqlens.device), lengths
+    )
+    # rand in [0, 1) keeps each segment's keys within [segment_id, segment_id + 1),
+    # so argsort sorts randomly within a segment without mixing across segments.
+    rand = th.rand(total, generator=generator, device=cu_seqlens.device)
+    keys = segment_ids.to(rand.dtype) + rand
+    return th.argsort(keys).to(th.long)
 
 
 def get_masked_cu_seqlens(
