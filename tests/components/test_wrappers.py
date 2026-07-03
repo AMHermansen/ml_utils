@@ -1,6 +1,5 @@
 from typing import Literal
 
-import torch as th
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
@@ -10,6 +9,7 @@ from ml_utils.components import (
     ResidualWithContext,
     SwiGLUMLP,
 )
+from tests.helpers import float_tensors
 
 batch_ndims_strategy = st.integers(min_value=1, max_value=3)
 batch_size_strategy = st.integers(min_value=1, max_value=8)
@@ -33,10 +33,10 @@ def random_shape_strategy():
     )
 
 
-@given(shape=random_shape_strategy())
+@given(shape=random_shape_strategy(), data=st.data())
 @settings(deadline=10000)
-def test_residual_forward_shape(shape):
-    tensor = th.randn(*shape)
+def test_residual_forward_shape(shape, data):
+    tensor = data.draw(float_tensors(shape=shape))
     dim = shape[-1]
     mlp = SwiGLUMLP(dim)
     wrapper = Residual(mlp)
@@ -47,10 +47,13 @@ def test_residual_forward_shape(shape):
 @given(
     shape=random_shape_strategy(),
     norm_name=st.sampled_from(["layer", "rms"]),
+    data=st.data(),
 )
 @settings(deadline=10000)
-def test_prenorm_residual_forward_shape(shape, norm_name: Literal["layer", "rms"]):
-    tensor = th.randn(*shape)
+def test_prenorm_residual_forward_shape(
+    shape, norm_name: Literal["layer", "rms"], data
+):
+    tensor = data.draw(float_tensors(shape=shape))
     dim = shape[-1]
     mlp = SwiGLUMLP(dim)
     wrapper = Residual(mlp, ResidualConfig(norm_name=norm_name))
@@ -61,11 +64,12 @@ def test_prenorm_residual_forward_shape(shape, norm_name: Literal["layer", "rms"
 @given(
     shape=random_shape_strategy(),
     context_dim=context_dim_strategy,
+    data=st.data(),
 )
 @settings(deadline=10000)
-def test_residual_with_context_forward_shape(shape, context_dim):
-    tensor = th.randn(*shape)
-    context = th.randn(shape[0], context_dim)
+def test_residual_with_context_forward_shape(shape, context_dim, data):
+    tensor = data.draw(float_tensors(shape=shape))
+    context = data.draw(float_tensors(shape=(shape[0], context_dim)))
     dim = shape[-1]
     mlp = SwiGLUMLP(dim)
     wrapper = ResidualWithContext(mlp, context_dim=context_dim)

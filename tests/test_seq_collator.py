@@ -4,6 +4,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from ml_utils.data_utils import CumulativeSeqlengthCollator
+from tests.helpers import float_tensors, int_tensors
 
 
 @st.composite
@@ -17,8 +18,10 @@ def batch_list_strategy(draw):
         batch = {}
         for _key in range(num_seqlen_keys):
             seq_len = draw(st.integers(min_value=1, max_value=10))
-            batch[f"features{_key}"] = th.randn(seq_len, feature_dim)
-            batch[f"label{_key}"] = th.randint(0, 10, (label_dim,))
+            batch[f"features{_key}"] = draw(float_tensors(shape=(seq_len, feature_dim)))
+            batch[f"label{_key}"] = draw(
+                int_tensors(shape=(label_dim,), min_value=0, max_value=9)
+            )
             batch[f"cu_seqlen{_key}"] = th.tensor([seq_len])
         batches.append(batch)
     return batches

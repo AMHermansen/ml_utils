@@ -7,6 +7,7 @@ from hypothesis import HealthCheck, given, settings
 from ml_utils.components.attention.qkv_linear import (
     QKVLinear,
 )
+from tests.helpers import float_tensors
 
 
 class TestQKVLinear:
@@ -49,14 +50,22 @@ class TestQKVLinear:
         in_features=in_features,
         bias=bias_flags,
         split_qkv=split_flags,
-        batch_dims=batch_sizes
+        batch_dims=batch_sizes,
+        data=st.data(),
     )
     @settings(max_examples=50, suppress_health_check=[HealthCheck.too_slow])
-    def test_forward_shape(self, in_features: int, bias: bool, split_qkv: bool, batch_dims: tuple):
+    def test_forward_shape(
+        self,
+        in_features: int,
+        bias: bool,
+        split_qkv: bool,
+        batch_dims: tuple,
+        data: st.DataObject,
+    ):
         """Test that forward pass returns correct shapes."""
         module = QKVLinear(in_features=in_features, bias=bias, split_qkv=split_qkv)
         batch_shape = (*batch_dims, in_features)
-        x = th.randn(*batch_shape)
+        x = data.draw(float_tensors(shape=batch_shape))
 
         result = module(x)
 
@@ -178,15 +187,19 @@ class TestQKVLinear:
         # Should have switched to merged mode
         assert not target_split.split_qkv
 
-    @given(in_features=in_features, bias=bias_flags)
-    @settings(max_examples=10, suppress_health_check=[HealthCheck.too_slow], deadline=10_000)
-    def test_round_trip_conversion(self, in_features: int, bias: bool):
+    @given(in_features=in_features, bias=bias_flags, data=st.data())
+    @settings(
+        max_examples=10, suppress_health_check=[HealthCheck.too_slow], deadline=10_000
+    )
+    def test_round_trip_conversion(
+        self, in_features: int, bias: bool, data: st.DataObject
+    ):
         """Test that converting back and forth preserves functionality."""
         module = QKVLinear(in_features=in_features, bias=bias, split_qkv=False)
 
         # Initialize and create test input
         module.reset_parameters()
-        x = th.randn(2, in_features)
+        x = data.draw(float_tensors(shape=(2, in_features)))
 
         # Get output in merged mode
         output_merged = module(x)
@@ -212,9 +225,13 @@ class TestQKVLinear:
 class TestQKVLinearEdgeCases:
     """Tests for edge cases and error conditions."""
 
-    @given(in_features=st.integers(3, 100).filter(lambda x: x % 3 != 0))
+    @given(
+        in_features=st.integers(3, 100).filter(lambda x: x % 3 != 0), data=st.data()
+    )
     @settings(max_examples=10)
-    def test_set_split_invalid_merged_features(self, in_features: int):
+    def test_set_split_invalid_merged_features(
+        self, in_features: int, data: st.DataObject
+    ):
         """Test error when merged projection output features not divisible by 3."""
         # This is a bit tricky to test since the module ensures divisibility by 3
         # We'll create a malicious state that violates the assumption
@@ -222,7 +239,9 @@ class TestQKVLinearEdgeCases:
 
         # Manually create invalid weight matrix
         with th.no_grad():
-            module._qkv_linear.weight.data = th.randn(in_features * 3 + 1, in_features)
+            module._qkv_linear.weight.data = data.draw(
+                float_tensors(shape=(in_features * 3 + 1, in_features))
+            )
 
         # This should raise an error when trying to split
         with pytest.raises(ValueError, match="divisible by 3"):

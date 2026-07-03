@@ -7,20 +7,20 @@ from ml_utils.torch_utils.packing import (
     get_packed_position_ids,
     remove_last_tokens_from_packed_tensor,
 )
+from tests.helpers import seq_lens_and_cu_seqlens
 
 
 @st.composite
 def cu_seqlens(draw, batch_min=1, batch_max=5, len_min=1, len_max=8):
     """Draw a valid cu_seqlens tensor."""
-    batch_size = draw(st.integers(min_value=batch_min, max_value=batch_max))
-    lengths = [
-        draw(st.integers(min_value=len_min, max_value=len_max))
-        for _ in range(batch_size)
-    ]
-    cu = [0]
-    for length in lengths:
-        cu.append(cu[-1] + length)
-    return th.tensor(cu, dtype=th.int32)
+    _, cu = draw(
+        seq_lens_and_cu_seqlens(
+            batch_size=st.integers(min_value=batch_min, max_value=batch_max),
+            min_len=len_min,
+            max_len=len_max,
+        )
+    )
+    return cu
 
 
 # get_packed_position_ids ----------------------------------------------------

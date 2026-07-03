@@ -6,6 +6,7 @@ from hypothesis import strategies as st
 
 from ml_utils.torch_utils.misc import recurse_and_apply
 from ml_utils.torch_utils.sinkhorn_knopp import sinkhorn_knopp
+from tests.helpers import float_tensors
 
 
 class TestRecurseAndApply(unittest.TestCase):
@@ -203,10 +204,15 @@ class TestSinkhornKnopp(unittest.TestCase):
         seq_len=st.integers(min_value=2, max_value=10),
         batch_size=st.integers(min_value=1, max_value=5),
         feature_size=st.integers(min_value=1, max_value=10),
+        data=st.data(),
     )
-    def test_sinkhorn_knopp(self, seq_len: int, batch_size: int, feature_size: int):
+    def test_sinkhorn_knopp(
+        self, seq_len: int, batch_size: int, feature_size: int, data: st.DataObject
+    ):
         """Test Sinkhorn-Knopp algorithm on random positive matrices."""
-        input_matrix = th.exp(th.randn(batch_size, seq_len, seq_len, feature_size))
+        input_matrix = th.exp(
+            data.draw(float_tensors(shape=(batch_size, seq_len, seq_len, feature_size)))
+        )
         if batch_size == 1:
             input_matrix = input_matrix.squeeze(0)
         if feature_size == 1:

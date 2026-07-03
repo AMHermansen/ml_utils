@@ -4,6 +4,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from ml_utils.components.swiglu import SwiGLU, SwiGLUMLP
+from tests.helpers import float_tensors
 
 CUDA_AVAILABLE = th.cuda.is_available()
 DEVICE = th.device("cuda") if CUDA_AVAILABLE else th.device("cpu")
@@ -60,10 +61,11 @@ def _assert_close_metrics(
     dim=st.integers(min_value=2, max_value=128).filter(
         lambda x: x % 2 == 0
     ),  # Ensure dim is even
+    data=st.data(),
 )
 @settings(deadline=10_000)  # This test can be slow sometimes.
-def test_swiglu_forward_shape(batch, dim):
-    x = th.randn(batch, dim)
+def test_swiglu_forward_shape(batch, dim, data):
+    x = data.draw(float_tensors(shape=(batch, dim)))
     act = SwiGLU()
     out = act(x)
     assert out.shape == (batch, dim // 2)
@@ -72,10 +74,11 @@ def test_swiglu_forward_shape(batch, dim):
 @given(
     batch=st.integers(min_value=1, max_value=8),
     dim=st.integers(min_value=2, max_value=128),
+    data=st.data(),
 )
 @settings(deadline=10_000)  # This test can be slow sometimes.
-def test_mlpswiglu_forward_shape(batch, dim):
-    x = th.randn(batch, dim)
+def test_mlpswiglu_forward_shape(batch, dim, data):
+    x = data.draw(float_tensors(shape=(batch, dim)))
     mlp = SwiGLUMLP(dim)
     out = mlp(x)
     assert out.shape == (batch, dim)
@@ -91,14 +94,14 @@ def test_mlpswiglu_forward_shape(batch, dim):
     ),  # Ensure dim is even
     mode=st.sampled_from(["swish", "mp", "gelu", "silu"]),
     dtype=st.sampled_from([th.float16, th.bfloat16]),
+    data=st.data(),
 )
 @settings(deadline=None, max_examples=10)
-def test_swiglu_triton_vs_math(batch, seq, dim, mode, dtype):
+def test_swiglu_triton_vs_math(batch, seq, dim, mode, dtype, data):
     """Ensures the Triton custom kernel perfectly matches PyTorch's pure math."""
-    th.manual_seed(42)
     tolerances = _select_tolerances(dtype)
 
-    x = th.randn((batch, seq, dim), dtype=dtype, device=DEVICE)
+    x = data.draw(float_tensors(shape=(batch, seq, dim))).to(dtype=dtype, device=DEVICE)
     x_math = x.detach().requires_grad_(True)
     x_triton = x.detach().requires_grad_(True)
 

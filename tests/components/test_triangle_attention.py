@@ -5,6 +5,7 @@ from hypothesis import strategies as st
 
 from ml_utils.components.pairformer.triangle_attention import TriangleAttention
 from ml_utils.components.pairformer.utils import TriangleAttentionConfig
+from tests.helpers import float_tensors, int_tensors
 
 CUDA_AVAILABLE = th.cuda.is_available()
 DEVICE = "cuda" if CUDA_AVAILABLE else "cpu"
@@ -69,6 +70,7 @@ def _assert_close_metrics(
     direction=st.sampled_from(["starting", "ending"]),
     dtype=st.sampled_from([th.float16, th.bfloat16]),
     variable_lengths=st.booleans(),
+    data=st.data(),
 )
 @settings(deadline=None, max_examples=10)
 def test_triangle_attention_triton_vs_math(
@@ -79,6 +81,7 @@ def test_triangle_attention_triton_vs_math(
     direction,
     dtype,
     variable_lengths,
+    data,
 ):
     if not CUDA_AVAILABLE:
         pytest.skip("Triton triangle attention requires CUDA")
@@ -89,16 +92,19 @@ def test_triangle_attention_triton_vs_math(
 
     # Optionally make sequence lengths shorter than the padded max to exercise masking
     if variable_lengths:
-        seq_lens = th.randint(
-            low=max(1, seq_len // 2),
-            high=seq_len + 1,
-            size=(batch_size,),
-            device=DEVICE,
-        )
+        seq_lens = data.draw(
+            int_tensors(
+                shape=(batch_size,),
+                min_value=max(1, seq_len // 2),
+                max_value=seq_len,
+            )
+        ).to(DEVICE)
     else:
         seq_lens = th.full((batch_size,), seq_len, device=DEVICE)
 
-    x = th.randn(batch_size, seq_len, seq_len, in_features, dtype=dtype, device=DEVICE)
+    x = data.draw(
+        float_tensors(shape=(batch_size, seq_len, seq_len, in_features))
+    ).to(dtype=dtype, device=DEVICE)
 
     config = TriangleAttentionConfig(
         num_heads=num_heads,
@@ -137,6 +143,13 @@ def test_triangle_attention_triton_vs_math(
     out_math.sum().backward()
     out_triton.sum().backward()
 
+    # TODO: Hypothesis's minimal shrunk counterexample has `x` as a constant
+    # tensor (all elements equal, e.g. 10.0). At bfloat16 this makes the
+    # gradient comparison between the Triton and math backends diverge well
+    # past tolerance (L1 ~4.1 vs required <0.1) - plausibly softmax-tie /
+    # row-max-subtraction handling differing between the two backward kernels
+    # for degenerate constant-valued rows. Needs kernel-level investigation,
+    # not a data-generation issue.
     _assert_close_metrics(x_triton.grad, x_math.grad, **tolerances)
 
     for (name_math, p_math), (name_triton, p_triton) in zip(

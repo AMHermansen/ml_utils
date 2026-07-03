@@ -1,9 +1,7 @@
-import numpy as np
 import pytest
 import torch as th
 from hypothesis import given, settings
 from hypothesis import strategies as st
-from hypothesis.extra import numpy as hnp
 
 from ml_utils.np_utils.packing import pack_arrays, unpack_arrays
 from ml_utils.torch_utils.packing import (
@@ -14,6 +12,12 @@ from ml_utils.torch_utils.packing import (
     unpack_tensor,
     unpack_tensors,
 )
+from tests.helpers import (
+    DEFAULT_FLOAT_ELEMENTS,
+    bool_tensors,
+    float_tensors,
+    seq_lens_and_cu_seqlens,
+)
 
 # Helpers & strategies -------------------------------------------------------
 
@@ -22,54 +26,39 @@ batch_sizes = st.integers(min_value=1, max_value=5)
 lengths = st.integers(min_value=1, max_value=8)
 feat_dims = st.integers(min_value=1, max_value=6)
 
-# Floating point elements to fill arrays
-float_elements = st.floats(
-    min_value=-10.0, max_value=10.0, allow_nan=False, allow_infinity=False
+# Packed-value tests use a wider range than the shared default (±10.0)
+packed_elements = st.floats(
+    min_value=-1e3, max_value=1e3, allow_nan=False, allow_infinity=False
 )
 
 
-# Convert numpy arrays from Hypothesis into torch tensors
-def np_to_torch(a: np.ndarray):
-    return th.from_numpy(a).to(th.float32)
+# Strategy for the trailing feature shape of a packed tensor: 0-2 extra
+# dimensions, plus a final feature dim.
+@st.composite
+def _trailing_shape(draw):
+    extra_ndims = draw(st.integers(min_value=0, max_value=2))
+    extra_dims = tuple(
+        draw(st.integers(min_value=1, max_value=4)) for _ in range(extra_ndims)
+    )
+    feature_dim = draw(st.integers(min_value=1, max_value=5))
+    return (*extra_dims, feature_dim)
 
 
 # Strategy to generate cu_seqlens and a corresponding packed tensor (T, *feat_shape)
 @st.composite
 def cu_seqlens_and_packed(draw, batch_min=1, batch_max=4, len_min=1, len_max=6):
-    # batch size
-    B = draw(st.integers(min_value=batch_min, max_value=batch_max))
-    # per-example lengths
-    lengths = [
-        draw(st.integers(min_value=len_min, max_value=len_max)) for _ in range(B)
-    ]
-    cu = [0]
-    for L in lengths:
-        cu.append(cu[-1] + L)
-    T = cu[-1]
-
-    # choose number of extra trailing dims (0..2) and sizes
-    extra_ndims = draw(st.integers(min_value=0, max_value=2))
-    extra_dims = tuple(
-        draw(st.integers(min_value=1, max_value=4)) for _ in range(extra_ndims)
-    )
-    # final feature dim (last axis)
-    F = draw(st.integers(min_value=1, max_value=5))
-
-    # packed shape is (T, *extra_dims, F)
-    shape = (T, *extra_dims, F)
-
-    # draw numpy array for packed values
-    arr = draw(
-        hnp.arrays(
-            dtype=np.float32,
-            shape=shape,
-            elements=st.floats(
-                min_value=-1e3, max_value=1e3, allow_nan=False, allow_infinity=False
-            ),
+    _, cu_tensor = draw(
+        seq_lens_and_cu_seqlens(
+            batch_size=st.integers(min_value=batch_min, max_value=batch_max),
+            min_len=len_min,
+            max_len=len_max,
         )
     )
-    cu_tensor = th.tensor(cu, dtype=th.int32)
-    packed_tensor = th.from_numpy(arr)
+    total = int(cu_tensor[-1].item())
+    trailing = draw(_trailing_shape())
+    packed_tensor = draw(
+        float_tensors(shape=(total, *trailing), elements=packed_elements)
+    )
     return cu_tensor, packed_tensor
 
 
@@ -77,17 +66,7 @@ def cu_seqlens_and_packed(draw, batch_min=1, batch_max=4, len_min=1, len_max=6):
 def cu_seqlens_and_two_packed(draw, **kwargs):
     cu, p1 = draw(cu_seqlens_and_packed(**kwargs))
     # generate a second packed with same shape as p1
-    shape = tuple(p1.shape)
-    arr2 = draw(
-        hnp.arrays(
-            dtype=np.float32,
-            shape=shape,
-            elements=st.floats(
-                min_value=-1e3, max_value=1e3, allow_nan=False, allow_infinity=False
-            ),
-        )
-    )
-    p2 = th.from_numpy(arr2)
+    p2 = draw(float_tensors(shape=tuple(p1.shape), elements=packed_elements))
     return cu, p1, p2
 
 
@@ -102,37 +81,22 @@ def cu_seqlens_and_packed_list(
     n_tensors_min=1,
     n_tensors_max=4,
 ):
-    B = draw(st.integers(min_value=batch_min, max_value=batch_max))
-    lengths = [
-        draw(st.integers(min_value=len_min, max_value=len_max)) for _ in range(B)
-    ]
-    cu = [0]
-    for L in lengths:
-        cu.append(cu[-1] + L)
-    T = cu[-1]
-
-    extra_ndims_choice = st.integers(min_value=0, max_value=2)
+    _, cu_tensor = draw(
+        seq_lens_and_cu_seqlens(
+            batch_size=st.integers(min_value=batch_min, max_value=batch_max),
+            min_len=len_min,
+            max_len=len_max,
+        )
+    )
+    total = int(cu_tensor[-1].item())
     n_tensors = draw(st.integers(min_value=n_tensors_min, max_value=n_tensors_max))
 
     packed_tensors = []
     for _ in range(n_tensors):
-        extra_ndims = draw(extra_ndims_choice)
-        extra_dims = tuple(
-            draw(st.integers(min_value=1, max_value=4)) for _ in range(extra_ndims)
+        trailing = draw(_trailing_shape())
+        packed_tensors.append(
+            draw(float_tensors(shape=(total, *trailing), elements=packed_elements))
         )
-        F = draw(st.integers(min_value=1, max_value=5))
-        shape = (T, *extra_dims, F)
-        arr = draw(
-            hnp.arrays(
-                dtype=np.float32,
-                shape=shape,
-                elements=st.floats(
-                    min_value=-1e3, max_value=1e3, allow_nan=False, allow_infinity=False
-                ),
-            )
-        )
-        packed_tensors.append(th.from_numpy(arr))
-    cu_tensor = th.tensor(cu, dtype=th.int32)
     return cu_tensor, packed_tensors
 
 
@@ -152,35 +116,21 @@ def test_pack_unpack_roundtrip_single_tensor(B, N, F, feature_like_dimensions, d
     After round-trip, the unpacked batched tensor should match the original at mask positions,
     and be zero where mask is False.
     """
-    # draw mask and data arrays with Hypothesis
-    mask_np = data.draw(
-        hnp.arrays(
-            dtype=np.bool_,
-            shape=(B, N),
-            elements=st.booleans(),
-        ),
-        label="mask",
-    )
+    # draw mask and data tensors with Hypothesis
+    mask = data.draw(bool_tensors(shape=(B, N)), label="mask")
     # make sure there is at least one True somewhere (so pack has non-zero length)
-    if not mask_np.any():
+    if not mask.any():
         # flip one random position to True
         i = data.draw(st.integers(0, B - 1))
         j = data.draw(st.integers(0, N - 1))
-        mask_np[i, j] = True
+        mask[i, j] = True
 
-    feature_like = (F for _ in range(feature_like_dimensions))
+    feature_like = tuple(F for _ in range(feature_like_dimensions))
 
-    arr = data.draw(
-        hnp.arrays(
-            dtype=np.float32,
-            shape=(B, N, *feature_like),
-            elements=float_elements,
-        ),
+    batched = data.draw(
+        float_tensors(shape=(B, N, *feature_like), elements=DEFAULT_FLOAT_ELEMENTS),
         label="data_array",
     )
-
-    mask = th.from_numpy(mask_np)
-    batched = th.from_numpy(arr)
 
     cu_seqlens, (packed,) = pack_tensors(mask, batched)
 
@@ -219,25 +169,18 @@ def test_pack_unpack_roundtrip_single_tensor(B, N, F, feature_like_dimensions, d
 @settings(deadline=10_000)
 def test_pack_unpack_roundtrip_multiple_tensors(B, N, F, data):
     """Test pack/unpack roundtrip with multiple tensors (two tensors with same shapes)."""
-    mask_np = data.draw(
-        hnp.arrays(dtype=np.bool_, shape=(B, N), elements=st.booleans()),
-        label="mask_multi",
-    )
-    if not mask_np.any():
+    mask = data.draw(bool_tensors(shape=(B, N)), label="mask_multi")
+    if not mask.any():
         i = data.draw(st.integers(0, B - 1))
         j = data.draw(st.integers(0, N - 1))
-        mask_np[i, j] = True
+        mask[i, j] = True
 
-    arr1 = data.draw(
-        hnp.arrays(dtype=np.float32, shape=(B, N, F), elements=float_elements)
+    batched1 = data.draw(
+        float_tensors(shape=(B, N, F), elements=DEFAULT_FLOAT_ELEMENTS)
     )
-    arr2 = data.draw(
-        hnp.arrays(dtype=np.float32, shape=(B, N, F), elements=float_elements)
+    batched2 = data.draw(
+        float_tensors(shape=(B, N, F), elements=DEFAULT_FLOAT_ELEMENTS)
     )
-
-    mask = th.from_numpy(mask_np)
-    batched1 = th.from_numpy(arr1)
-    batched2 = th.from_numpy(arr2)
 
     cu_seqlens, (packed1, packed2) = pack_tensors(mask, batched1, batched2)
 
@@ -258,16 +201,12 @@ def test_pack_unpack_roundtrip_multiple_tensors(B, N, F, data):
 )
 def test_pack_raises_on_1d_tensor(B, N, F, data):
     """pack_tensors should raise ValueError if a tensor with fewer than 2 dims is passed."""
-    mask_np = data.draw(
-        hnp.arrays(dtype=np.bool_, shape=(B, N), elements=st.booleans())
-    )
-    if not mask_np.any():
-        mask_np[0, 0] = True
-
-    mask = th.from_numpy(mask_np)
+    mask = data.draw(bool_tensors(shape=(B, N)))
+    if not mask.any():
+        mask[0, 0] = True
 
     # create a 1D tensor of length B (invalid)
-    bad = th.rand(B)
+    bad = data.draw(float_tensors(shape=(B,), elements=DEFAULT_FLOAT_ELEMENTS))
 
     with pytest.raises(ValueError):
         pack_tensors(mask, bad)
@@ -281,19 +220,15 @@ def test_pack_raises_on_1d_tensor(B, N, F, data):
 )
 def test_pack_raises_on_shape_mismatch(B, N, F, data):
     """pack_tensors should raise ValueError if mask's first two dims don't match tensor's first two dims."""
-    mask_np = data.draw(
-        hnp.arrays(dtype=np.bool_, shape=(B, N), elements=st.booleans())
-    )
-    if not mask_np.any():
-        mask_np[0, 0] = True
-    mask = th.from_numpy(mask_np)
+    mask = data.draw(bool_tensors(shape=(B, N)))
+    if not mask.any():
+        mask[0, 0] = True
 
     # Create a tensor with mismatching batch or length
     wrong_B = B + 1
-    wrong_arr = data.draw(
-        hnp.arrays(dtype=np.float32, shape=(wrong_B, N, F), elements=float_elements)
+    wrong = data.draw(
+        float_tensors(shape=(wrong_B, N, F), elements=DEFAULT_FLOAT_ELEMENTS)
     )
-    wrong = th.from_numpy(wrong_arr)
 
     with pytest.raises(ValueError):
         pack_tensors(mask, wrong)
@@ -421,12 +356,15 @@ def test_unpack_then_pack_roundtrip_varied_tensors(cu_and_packed_list):
     B=st.integers(1, 4),
     N=st.integers(1, 6),
     F=st.integers(1, 5),
+    data=st.data(),
 )
-def test_pack_raises_on_mask_tensor_first_two_dim_mismatch(B, N, F):
+def test_pack_raises_on_mask_tensor_first_two_dim_mismatch(B, N, F, data):
     """pack_tensors should raise ValueError if mask's first two dims don't match a tensor's first two dims."""
     mask = th.zeros((B, N), dtype=th.bool)
     # Create a tensor with mismatching batch (B+1) dimension
-    wrong = th.randn((B + 1, N, F))
+    wrong = data.draw(
+        float_tensors(shape=(B + 1, N, F), elements=DEFAULT_FLOAT_ELEMENTS)
+    )
     try:
         pack_tensors(mask, wrong)
         raise AssertionError(
@@ -440,15 +378,16 @@ def test_pack_raises_on_mask_tensor_first_two_dim_mismatch(B, N, F):
     B=st.integers(1, 4),
     N=st.integers(1, 6),
     F=st.integers(1, 5),
+    data=st.data(),
 )
-def test_pack_accepts_tensors_with_different_trailing_shapes(B, N, F):
+def test_pack_accepts_tensors_with_different_trailing_shapes(B, N, F, data):
     """Verify pack_tensors accepts multiple tensors that only need to match in the first two dims
     and can have different trailing feature shapes.
     """
     mask = th.ones((B, N), dtype=th.bool)
     # two tensors with same (B,N) but different trailing shapes
-    t1 = th.randn((B, N, F))
-    t2 = th.randn((B, N, 2, F))
+    t1 = data.draw(float_tensors(shape=(B, N, F), elements=DEFAULT_FLOAT_ELEMENTS))
+    t2 = data.draw(float_tensors(shape=(B, N, 2, F), elements=DEFAULT_FLOAT_ELEMENTS))
     cu, (p1, p2) = pack_tensors(mask, t1, t2)
 
     # Verify shapes: p1 -> (T, F), p2 -> (T, 2, F)
@@ -491,20 +430,13 @@ def test_unpack_tensor_equals_unpack_tensors(cu_and_packed):
 )
 def test_pack_tensor_equals_pack_tensors(B, N, F, data):
     """Test that pack_tensor produces the same result as pack_tensors for a single tensor."""
-    mask_np = data.draw(
-        hnp.arrays(dtype=np.bool_, shape=(B, N), elements=st.booleans())
-    )
-    if not mask_np.any():
+    mask = data.draw(bool_tensors(shape=(B, N)))
+    if not mask.any():
         i = data.draw(st.integers(0, B - 1))
         j = data.draw(st.integers(0, N - 1))
-        mask_np[i, j] = True
+        mask[i, j] = True
 
-    arr = data.draw(
-        hnp.arrays(dtype=np.float32, shape=(B, N, F), elements=float_elements)
-    )
-
-    mask = th.from_numpy(mask_np)
-    batched = th.from_numpy(arr)
+    batched = data.draw(float_tensors(shape=(B, N, F), elements=DEFAULT_FLOAT_ELEMENTS))
 
     print(mask.shape)
     print(batched.shape)
@@ -543,20 +475,13 @@ def test_unpack_arrays_equals_unpack_tensors(cu_and_packed):
 )
 def test_pack_arrays_equals_pack_tensors(B, N, F, data):
     """Test that pack_arrays produces the same result as pack_tensors for a single tensor."""
-    mask_np = data.draw(
-        hnp.arrays(dtype=np.bool_, shape=(B, N), elements=st.booleans())
-    )
-    if not mask_np.any():
+    mask = data.draw(bool_tensors(shape=(B, N)))
+    if not mask.any():
         i = data.draw(st.integers(0, B - 1))
         j = data.draw(st.integers(0, N - 1))
-        mask_np[i, j] = True
+        mask[i, j] = True
 
-    arr = data.draw(
-        hnp.arrays(dtype=np.float32, shape=(B, N, F), elements=float_elements)
-    )
-
-    mask = th.from_numpy(mask_np)
-    batched = th.from_numpy(arr)
+    batched = data.draw(float_tensors(shape=(B, N, F), elements=DEFAULT_FLOAT_ELEMENTS))
 
     cu1, (packed1,) = pack_tensors(mask, batched)
     # Convert to numpy

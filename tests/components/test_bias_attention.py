@@ -9,6 +9,7 @@ from ml_utils.components.attention._backends import (
     math_bias_attention as _ref_attention,
 )
 from ml_utils.components.attention.self_attention_bias import SelfAttentionBias
+from tests.helpers import bool_tensors, float_tensors
 
 CUDA_AVAILABLE = th.cuda.is_available()
 DEVICE = "cuda" if CUDA_AVAILABLE else "cpu"
@@ -43,6 +44,7 @@ def _assert_close_metrics(
 
 
 def _generate_sample(
+    data,
     batch_size,
     num_heads,
     length_q,
@@ -60,43 +62,30 @@ def _generate_sample(
         "bcast_both": (1, 1, length_q, length_k),
     }
 
-    q = th.randn(
-        batch_size,
-        length_q,
-        num_heads,
-        dimension,
-        dtype=dtype,
-        requires_grad=True,
-        device=DEVICE,
+    q = (
+        data.draw(float_tensors(shape=(batch_size, length_q, num_heads, dimension)))
+        .to(dtype=dtype, device=DEVICE)
+        .requires_grad_(True)
     )
-    k = th.randn(
-        batch_size,
-        length_k,
-        num_heads,
-        dimension,
-        dtype=dtype,
-        requires_grad=True,
-        device=DEVICE,
+    k = (
+        data.draw(float_tensors(shape=(batch_size, length_k, num_heads, dimension)))
+        .to(dtype=dtype, device=DEVICE)
+        .requires_grad_(True)
     )
-    v = th.randn(
-        batch_size,
-        length_k,
-        num_heads,
-        dimension,
-        dtype=dtype,
-        requires_grad=True,
-        device=DEVICE,
+    v = (
+        data.draw(float_tensors(shape=(batch_size, length_k, num_heads, dimension)))
+        .to(dtype=dtype, device=DEVICE)
+        .requires_grad_(True)
     )
 
-    mask = th.randint(0, 2, SHAPES[shape], device=DEVICE).bool() if use_mask else None
+    mask = (
+        data.draw(bool_tensors(shape=SHAPES[shape])).to(DEVICE) if use_mask else None
+    )
 
     bias = (
-        th.randn(
-            *SHAPES[shape],
-            dtype=dtype,
-            requires_grad=True,
-            device=DEVICE,
-        )
+        data.draw(float_tensors(shape=SHAPES[shape]))
+        .to(dtype=dtype, device=DEVICE)
+        .requires_grad_(True)
         if use_bias
         else None
     )
@@ -131,6 +120,7 @@ def _copy_values(
     shape=st.sampled_from(BIAS_SHAPES_KEYS),
     use_bias=st.booleans(),
     dtype=st.sampled_from(["float16", "bfloat16"]),
+    data=st.data(),
 )
 @settings(deadline=None, max_examples=10)
 def test_bias_flash_attention(
@@ -143,12 +133,14 @@ def test_bias_flash_attention(
     shape,
     use_bias,
     dtype,
+    data,
 ):
     length_k = length_q
     if not CUDA_AVAILABLE:
         pytest.skip("Need CUDA for custom flash attention implementation")
 
     q, k, v, bias, mask = _generate_sample(
+        data,
         batch_size=batch_size,
         num_heads=num_heads,
         length_q=length_q,
@@ -164,6 +156,13 @@ def test_bias_flash_attention(
     out_flash = bias_flash_attention(q2, k2, v2, bias2, mask2)
     out_ref = _ref_attention(q, k, v, bias, mask)
 
+    # TODO: Hypothesis's minimal shrunk counterexample here has `mask` entirely
+    # False (fully-masked attention row). Softmax over an all -inf row is
+    # mathematically undefined (0/0); the Triton kernel and the math reference
+    # apparently resolve that degenerate case differently (cos_sim ~0.03 vs
+    # required >0.999 with use_mask=True, use_bias=False, dtype=float16).
+    # Needs a decision on the intended behavior for fully-masked rows (NaN vs.
+    # zero-fill) and aligning both backends to it - not a data-generation issue.
     # Test correct forward
     _assert_close_metrics(out_flash, out_ref)
 
@@ -190,6 +189,7 @@ def test_bias_flash_attention(
     head_dim=st.sampled_from([16, 32, 64]),
     use_mask=st.booleans(),
     dtype=st.sampled_from([th.float16, th.bfloat16]),
+    data=st.data(),
 )
 @settings(deadline=None, max_examples=10)
 def test_bias_attention_module(
@@ -201,16 +201,19 @@ def test_bias_attention_module(
     head_dim,
     use_mask,
     dtype,
+    data,
 ):
     if not CUDA_AVAILABLE:
         pytest.skip("Need CUDA for custom flash attention implementation")
 
-    x = th.randn(batch_size, seq_len, in_features, dtype=dtype, device=DEVICE)
-    bias = th.randn(
-        batch_size, seq_len, seq_len, bias_features, dtype=dtype, device=DEVICE
+    x = data.draw(float_tensors(shape=(batch_size, seq_len, in_features))).to(
+        dtype=dtype, device=DEVICE
     )
+    bias = data.draw(
+        float_tensors(shape=(batch_size, seq_len, seq_len, bias_features))
+    ).to(dtype=dtype, device=DEVICE)
     mask = (
-        th.randint(0, 2, (batch_size, seq_len), device=DEVICE).bool()
+        data.draw(bool_tensors(shape=(batch_size, seq_len))).to(DEVICE)
         if use_mask
         else None
     )

@@ -12,6 +12,7 @@ from ml_utils.components import (
     MLPConfig,
     MLPContextConfig,
 )
+from tests.helpers import float_tensors
 
 # Shared strategies for hypothesis
 floats = st.floats(min_value=0.0, max_value=0.5, allow_nan=False, allow_infinity=False)
@@ -65,10 +66,17 @@ class TestMLPBlock:
         out_features=ints,
         context_features=ints,
         do_residual=bools,
+        data=st.data(),
     )
     @settings(max_examples=30, deadline=None)
     def test_mlp_block_forward(
-        self, batch_size, in_features, out_features, context_features, do_residual
+        self,
+        batch_size,
+        in_features,
+        out_features,
+        context_features,
+        do_residual,
+        data,
     ):
         """Test forward pass with and without context."""
         assume(not do_residual or in_features == out_features)
@@ -81,7 +89,7 @@ class TestMLPBlock:
             context_features=context_features,
         )
 
-        x = th.randn(batch_size, in_features)
+        x = data.draw(float_tensors(shape=(batch_size, in_features)))
 
         # Test without context when not expected
         if context_features == 0:
@@ -89,18 +97,20 @@ class TestMLPBlock:
             assert output.shape == (batch_size, out_features)
         else:
             # Test with context
-            context = th.randn(batch_size, context_features)
+            context = data.draw(float_tensors(shape=(batch_size, context_features)))
             output = block(x, context=context)
             assert output.shape == (batch_size, out_features)
 
             # Test context mismatch error
             with pytest.raises(ValueError, match="Cannot resolve dimensional mismatch"):
-                wrong_context = th.randn(batch_size + 1, context_features)
+                wrong_context = data.draw(
+                    float_tensors(shape=(batch_size + 1, context_features))
+                )
                 block(x, context=wrong_context)
 
-    @given(in_features=ints, out_features=ints)
+    @given(in_features=ints, out_features=ints, data=st.data())
     @settings(max_examples=10, deadline=None)
-    def test_mlp_block_context_validation(self, in_features, out_features):
+    def test_mlp_block_context_validation(self, in_features, out_features, data):
         """Test context validation logic."""
         assume(in_features != out_features)  # Ensure no residual
 
@@ -112,7 +122,7 @@ class TestMLPBlock:
             context_features=16,
         )
 
-        x = th.randn(4, in_features)
+        x = data.draw(float_tensors(shape=(4, in_features)))
 
         # Should error when context expected but not provided
         with pytest.raises(ValueError, match="Context features expected"):
@@ -127,7 +137,7 @@ class TestMLPBlock:
         )
 
         with pytest.raises(ValueError, match="Context features not expected"):
-            block_no_context(x, context=th.randn(4, 16))
+            block_no_context(x, context=data.draw(float_tensors(shape=(4, 16))))
 
 
 class TestMLP:
@@ -137,10 +147,17 @@ class TestMLP:
         hidden_features=ints,
         num_layers=st.integers(min_value=2, max_value=8),
         context_features=ints,
+        data=st.data(),
     )
     @settings(max_examples=30, deadline=None)
     def test_mlp_creation_and_forward(
-        self, in_features, out_features, hidden_features, num_layers, context_features
+        self,
+        in_features,
+        out_features,
+        hidden_features,
+        num_layers,
+        context_features,
+        data,
     ):
         """Test MLP creation and forward pass with various configurations."""
         assume(num_layers >= 2)  # Need at least input and output layers
@@ -167,10 +184,10 @@ class TestMLP:
         mlp._setup_layers()
 
         batch_size = 4
-        x = th.randn(batch_size, in_features)
+        x = data.draw(float_tensors(shape=(batch_size, in_features)))
 
         if context_features > 0:
-            context = th.randn(batch_size, context_features)
+            context = data.draw(float_tensors(shape=(batch_size, context_features)))
             output = mlp(x, context=context)
         else:
             output = mlp(x)
@@ -187,11 +204,12 @@ class TestMLP:
         apply_on_input=bools,
         apply_on_hidden=bools,
         apply_on_output=bools,
+        data=st.data(),
     )
     @settings(max_examples=30, deadline=None)
     def test_mlp_context_application(
         self, in_features, out_features, hidden_features, context_features,
-        apply_on_input, apply_on_hidden, apply_on_output
+        apply_on_input, apply_on_hidden, apply_on_output, data
     ):
         """Test that context is applied only to the specified layers."""
         assume(context_features > 0)
@@ -226,8 +244,8 @@ class TestMLP:
 
         # Test forward pass with context to ensure it works end-to-end
         batch_size = 4
-        x = th.randn(batch_size, in_features)
-        context = th.randn(batch_size, context_features)
+        x = data.draw(float_tensors(shape=(batch_size, in_features)))
+        context = data.draw(float_tensors(shape=(batch_size, context_features)))
 
         output = mlp(x, context=context)
         assert output.shape == (batch_size, out_features)
