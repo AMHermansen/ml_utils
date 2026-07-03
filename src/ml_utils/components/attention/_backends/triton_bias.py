@@ -755,8 +755,8 @@ def _flash_attn_backward(
     # Mask is already 4-D from the forward path; just ensure contiguous.
     if mask is not None:
         mask = _to_4d_mask(mask, b, h)
-    if not mask.is_contiguous():
-        mask = mask.contiguous()
+        if not mask.is_contiguous():
+            mask = mask.contiguous()
 
     qk_scale = sm_scale * LN2_REC
 
