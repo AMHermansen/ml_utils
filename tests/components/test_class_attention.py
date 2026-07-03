@@ -70,9 +70,12 @@ def get_test_inputs(draw):
 
 
 @pytest.mark.skipif(not th.cuda.is_available(), reason="requires cuda")
-@given(inputs=get_test_inputs())
+@given(
+    inputs=get_test_inputs(),
+    pooling_type=st.one_of(st.none(), st.sampled_from(["mean", "sum", "both"])),
+)
 @settings(max_examples=10, deadline=None)
-def test_class_attention_pooling_shapes(inputs):
+def test_class_attention_pooling_shapes(inputs, pooling_type):
     device = th.device("cuda")
     model_config, batch_size, x, cu_seqlens = inputs
     in_features, out_features, latent_dim, context_dim, num_layers, nheads = model_config
@@ -88,7 +91,8 @@ def test_class_attention_pooling_shapes(inputs):
         num_layers=num_layers,
         block_config=TransformerEncoderBlockConfig(
             attention_config=SelfAttentionConfig(nheads=nheads)
-        )
+        ),
+        pooling_type=pooling_type,
     ).to(device)
     x = x.to(device)
     cu_seqlens = cu_seqlens.to(device)

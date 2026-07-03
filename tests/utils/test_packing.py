@@ -8,6 +8,7 @@ from hypothesis.extra import numpy as hnp
 from ml_utils.np_utils.packing import pack_arrays, unpack_arrays
 from ml_utils.torch_utils.packing import (
     get_packed_mean_aggregation,
+    get_packed_sum_aggregation,
     pack_tensor,
     pack_tensors,
     unpack_tensor,
@@ -622,6 +623,64 @@ def test_get_packed_mean_aggregation_matches_reference(cu_and_packed):
     )
 
     actual = get_packed_mean_aggregation(packed, cu_seqlens)
+
+    assert actual.shape == expected.shape
+    assert th.allclose(actual, expected, rtol=1e-5, atol=1e-5)
+
+
+def test_get_packed_sum_aggregation_scalar():
+    packed = th.tensor([1.0, 2.0, 3.0, 4.0, 5.0, 6.0])
+    cu_seqlens = th.tensor([0, 2, 5, 6], dtype=th.int32)
+
+    sums = get_packed_sum_aggregation(packed, cu_seqlens)
+
+    expected = th.tensor([
+        3.0,  # sum([1, 2])
+        12.0,  # sum([3, 4, 5])
+        6.0,  # sum([6])
+    ])
+
+    assert th.allclose(sums, expected)
+
+
+def test_get_packed_sum_aggregation_feature_tensor():
+    packed = th.tensor([
+        [1.0, 10.0],
+        [3.0, 30.0],
+        [5.0, 50.0],
+        [7.0, 70.0],
+        [9.0, 90.0],
+    ])
+
+    cu_seqlens = th.tensor([0, 2, 5], dtype=th.int32)
+
+    sums = get_packed_sum_aggregation(packed, cu_seqlens)
+
+    expected = th.tensor([
+        [4.0, 40.0],
+        [21.0, 210.0],
+    ])
+
+    assert th.allclose(sums, expected)
+
+
+@given(cu_and_packed=cu_seqlens_and_packed())
+def test_get_packed_sum_aggregation_matches_reference(cu_and_packed):
+    cu_seqlens, packed = cu_and_packed
+
+    expected = th.stack(
+        [
+            packed[start:end].sum(dim=0)
+            for start, end in zip(
+            cu_seqlens[:-1].tolist(),
+            cu_seqlens[1:].tolist(),
+            strict=False,
+        )
+        ],
+        dim=0,
+    )
+
+    actual = get_packed_sum_aggregation(packed, cu_seqlens)
 
     assert actual.shape == expected.shape
     assert th.allclose(actual, expected, rtol=1e-5, atol=1e-5)

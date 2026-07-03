@@ -368,6 +368,33 @@ def get_masked_cu_seqlens(
     return cumulative_number_of_masked_elements[cu_seqlens].to(dtype=th.int32)
 
 
+def get_packed_sum_aggregation(
+    packed_values: jt.Float[th.Tensor, " total_len ..."],
+    cu_seqlens: CulensTensor,
+) -> th.Tensor:
+    """Computes sum aggregation over packed sequences.
+
+    Args:
+        packed_values: Values to be aggregated along sequences. Shape (total_len, ...).
+        cu_seqlens: Cumulative sequence lengths. Shape (B+1,).
+
+    Returns:
+        th.Tensor: The sum aggregation over packed sequences.
+    """
+    lengths = th.diff(cu_seqlens)
+    batch_size = len(lengths)
+    segment_ids = th.repeat_interleave(
+        th.arange(batch_size, device=packed_values.device), lengths
+    )
+    sums = th.zeros(
+        (batch_size, *packed_values.shape[1:]),
+        dtype=packed_values.dtype,
+        device=packed_values.device,
+    )
+    sums.index_add_(0, segment_ids, packed_values)
+    return sums
+
+
 def get_packed_mean_aggregation(
     packed_values: jt.Float[th.Tensor, " total_len ..."],
     cu_seqlens: CulensTensor,
@@ -382,14 +409,7 @@ def get_packed_mean_aggregation(
         th.Tensor: The mean aggregation over packed sequences.
     """
     lengths = th.diff(cu_seqlens)
-    cumsum = th.cumsum(packed_values, dim=0)
-
-    # prepend a zero row
-    cumsum = th.cat(
-        [th.zeros_like(cumsum[:1]), cumsum],
-        dim=0,
-    )
-    sums = cumsum[cu_seqlens[1:]] - cumsum[cu_seqlens[:-1]]
+    sums = get_packed_sum_aggregation(packed_values, cu_seqlens)
     return sums / lengths.view((-1,) + (1,) * (packed_values.ndim - 1))
 
 
