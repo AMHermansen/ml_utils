@@ -1,5 +1,5 @@
 from dataclasses import dataclass, field
-from typing import Literal, overload
+from typing import Callable, Literal, overload
 
 import torch as th
 from torch import nn
@@ -180,19 +180,23 @@ class MLPBlock(BaseComponent):
                 " of a torch.nn activation or an instance of nn.Module."
             ) from err
 
-    def _get_norm(self, norm: str | nn.Module | None, features: int) -> nn.Module:
+    def _get_norm(self, norm: str | Callable[[int], nn.Module] | None, features: int) -> nn.Module:
         if norm is None:
             return nn.Identity()
-        if isinstance(norm, nn.Module):
-            return norm
-        try:
-            norm_class = getattr(nn, norm)
-            return norm_class(features)
-        except AttributeError as err:
-            raise ValueError(
-                f"Unsupported norm: {norm}, it must be either a string name of a"
-                " torch.nn normalization layer, an instance of nn.Module, or None."
-            ) from err
+        if isinstance(norm, str):
+            try:
+                norm_class = getattr(nn, norm)
+                return norm_class(features)
+            except AttributeError as err:
+                raise ValueError(
+                    f"Unsupported norm: {norm}, it must be either a string name of a"
+                    " torch.nn normalization layer, an instance of nn.Module, or None."
+                ) from err
+        else:
+            return norm(features)
+
+
+
 
     # properties
     @property

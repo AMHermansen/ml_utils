@@ -291,7 +291,7 @@ class TestEdgeCases:
         """Test with custom activation and normalization modules."""
         config = MLPBlockConfig(
             activation=nn.ELU(),
-            norm=nn.LayerNorm(32),
+            norm=lambda features: nn.LayerNorm(features),
         )
 
         block = MLPBlock(
