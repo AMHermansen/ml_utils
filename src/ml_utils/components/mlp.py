@@ -24,7 +24,7 @@ class MLPBlockConfig:
     """
 
     activation: str | nn.Module = "SiLU"
-    norm: str | nn.Module | None = None
+    norm: str | Callable[[int], nn.Module] | None = None
     dropout: float = 0.0
     do_residual: bool = False
     no_bias: bool = False
