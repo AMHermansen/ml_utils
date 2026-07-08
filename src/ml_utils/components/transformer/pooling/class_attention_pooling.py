@@ -1,31 +1,27 @@
-from typing import Literal, TypeAlias
+from typing import TypeAlias
 
 import jaxtyping as jt
 import torch as th
-from torch import nn
 from typing_extensions import override
 
 from ml_utils.components.base import BaseComponent
-from ml_utils.torch_utils import (
-    get_packed_mean_aggregation,
-    get_packed_sum_aggregation,
-    remove_tokens_from_packed_tensor,
+from ml_utils.components.transformer.encoder import (
+    TransformerEncoder,
+    TransformerEncoderConfig,
 )
+from ml_utils.components.transformer.encoder_block import TransformerEncoderBlockConfig
+from ml_utils.torch_utils import remove_tokens_from_packed_tensor
 from ml_utils.torch_utils.types import CulensTensor, PackedTensor
-from ml_utils.utils import default, exists
+from ml_utils.utils import default
 
-from .encoder import TransformerEncoder, TransformerEncoderConfig
-from .encoder_block import TransformerEncoderBlockConfig
+from .utils import (
+    PoolingType,
+    build_conditional_projection,
+    build_pooling_out_mapping,
+    compute_pooled_features,
+)
 
 BatchedContextTensor: TypeAlias = jt.Float[th.Tensor, " batch_size context_dim"]
-PoolingType: TypeAlias = Literal["mean", "sum", "both"]
-
-_POOLING_MULTIPLIER: dict[PoolingType | None, int] = {
-    None: 1,
-    "mean": 2,
-    "sum": 2,
-    "both": 3,
-}
 
 
 class ClassAttentionPooling(BaseComponent):
@@ -106,31 +102,16 @@ class ClassAttentionPooling(BaseComponent):
         )
 
         self._conditional_layer_setup(
-            in_features=in_features,
-            latent_dim=latent_dim,
-            out_features=out_features,
+            in_features=in_features, out_features=out_features
         )
 
-    def _conditional_layer_setup(
-        self,
-        in_features: int,
-        latent_dim: int | None,
-        out_features: int,
-    ):
+    def _conditional_layer_setup(self, in_features: int, out_features: int):
         """Sets up the input projection and pooling-aware output projection."""
-        self._in_projection = (
-            nn.Linear(in_features=in_features, out_features=latent_dim)
-            if exists(latent_dim) and latent_dim != in_features
-            else nn.Identity()
+        self._in_projection = build_conditional_projection(
+            in_features, self._latent_dim
         )
-        combined_dim = self._latent_dim * _POOLING_MULTIPLIER[self._pooling_type]
-        self._out_mapping = (
-            nn.Sequential(
-                nn.RMSNorm(combined_dim),
-                nn.Linear(in_features=combined_dim, out_features=out_features),
-            )
-            if combined_dim != out_features
-            else nn.Identity()
+        self._out_mapping = build_pooling_out_mapping(
+            self._latent_dim, out_features, self._pooling_type
         )
 
     @property
@@ -171,28 +152,16 @@ class ClassAttentionPooling(BaseComponent):
         )
         # Class token is the first token of every sequence in the packed output.
         class_token = encoded_features[new_cu_seqlens[:-1]]
-        if not exists(self._pooling_type):
+        pooling_type = self._pooling_type
+        # `exists()`'s generic TypeGuard widens Literal types on narrowing (a known
+        # pyright limitation), so use `is None` directly to preserve PoolingType here.
+        if pooling_type is None:
             return self._out_mapping(class_token)
 
         real_features, real_cu_seqlens = remove_tokens_from_packed_tensor(
             encoded_features, new_cu_seqlens, n_tokens=1
         )
-        pooled_features = self._compute_pooled_features(real_features, real_cu_seqlens)
+        pooled_features = compute_pooled_features(
+            real_features, real_cu_seqlens, pooling_type
+        )
         return self._out_mapping(th.cat([class_token, pooled_features], dim=-1))
-
-    def _compute_pooled_features(
-        self,
-        real_features: PackedTensor,
-        real_cu_seqlens: CulensTensor,
-    ) -> jt.Float[th.Tensor, " batch_size latent_dim*n_pooling_terms"]:
-        """Aggregates post-encoder real tokens according to self._pooling_type."""
-        pooled_components = []
-        if self._pooling_type in {"mean", "both"}:
-            pooled_components.append(
-                get_packed_mean_aggregation(real_features, real_cu_seqlens)
-            )
-        if self._pooling_type in {"sum", "both"}:
-            pooled_components.append(
-                get_packed_sum_aggregation(real_features, real_cu_seqlens)
-            )
-        return th.cat(pooled_components, dim=-1)

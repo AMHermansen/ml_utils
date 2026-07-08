@@ -3,11 +3,16 @@ from .bias_encoder_block import (
     BiasTransformerEncoderBlock,
     BiasTransformerEncoderBlockConfig,
 )
-from .class_attention_pooling import ClassAttentionPooling
 from .decoder import TransformerDecoder, TransformerDecoderConfig
 from .decoder_block import TransformerDecoderBlock, TransformerDecoderBlockConfig
 from .encoder import TransformerEncoder, TransformerEncoderConfig
 from .encoder_block import TransformerEncoderBlock, TransformerEncoderBlockConfig
+from .pooling import (
+    ClassAttentionPooling,
+    CrossAttentionPooling,
+    CrossAttentionPoolingBlock,
+    CrossAttentionPoolingBlockConfig,
+)
 
 __all__ = [
     "BiasTransformerEncoder",
@@ -15,6 +20,9 @@ __all__ = [
     "BiasTransformerEncoderBlockConfig",
     "BiasTransformerEncoderConfig",
     "ClassAttentionPooling",
+    "CrossAttentionPooling",
+    "CrossAttentionPoolingBlock",
+    "CrossAttentionPoolingBlockConfig",
     "TransformerDecoder",
     "TransformerDecoderBlock",
     "TransformerDecoderBlockConfig",
