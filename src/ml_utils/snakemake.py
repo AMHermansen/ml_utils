@@ -15,6 +15,8 @@ from lightning.pytorch.callbacks import (
 from lightning.pytorch.loggers import CSVLogger, WandbLogger
 from typing_extensions import override
 
+from ml_utils.lightning_utils import WandbCSVLogger
+
 if TYPE_CHECKING:
     import lightning.pytorch as pl
 
@@ -315,4 +317,33 @@ def add_csv_logger_command(save_dir: Path) -> str:
         False,
         save_dir=save_dir,
         name="csv_logs",
+    )
+
+
+def add_wandb_csv_logger_command(
+    project: str,
+    name: str,
+    save_dir: Path,
+    **kwargs,
+) -> str:
+    """Generates a command string to add a WandbCSVLogger to a Snakemake workflow.
+
+    Args:
+        project: The name of the Weights & Biases project.
+        name: The name of the experiment/run.
+        save_dir: The directory where logs will be saved.
+        **kwargs: Additional keyword arguments to pass to the WandbCSVLogger.
+
+    Returns:
+        A command string to be used in a Snakemake workflow for adding the
+        WandbCSVLogger.
+    """
+    return build_class_command(
+        "trainer.logger",
+        WandbCSVLogger,
+        False,
+        project=project,
+        name=name,
+        save_dir=save_dir,
+        **kwargs,
     )

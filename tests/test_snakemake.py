@@ -25,6 +25,7 @@ from ml_utils.snakemake import (
     add_early_stopping_command,
     add_learning_rate_monitor_command,
     add_snakemake_confirm_callback_command,
+    add_wandb_csv_logger_command,
     add_wandb_logger_command,
     build_class_command,
 )
@@ -118,6 +119,18 @@ def test_csv_logger_command_round_trips() -> None:
     assert logger.class_path.endswith("CSVLogger")
     assert logger.init_args.save_dir == "log_dir"
     assert logger.init_args.name == "csv_logs"
+
+
+def test_wandb_csv_logger_command_round_trips() -> None:
+    logger = _parse(
+        add_wandb_csv_logger_command(
+            project="proj", name="run1", save_dir=Path("log_dir")
+        )
+    ).trainer.logger
+    assert logger.class_path.endswith("WandbCSVLogger")
+    assert logger.init_args.project == "proj"
+    assert logger.init_args.name == "run1"
+    assert logger.init_args.save_dir == "log_dir"
 
 
 def test_build_class_command_append_form() -> None:
