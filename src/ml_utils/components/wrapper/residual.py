@@ -132,10 +132,11 @@ class Residual(Wrapper):
         **kwargs,
     ) -> jt.Float[th.Tensor, "*batches dim"]:
         if self.has_layer_scale:
-            return x + self.layer_scale * self.wrapped_component(
+            out = x + self.layer_scale * self.wrapped_component(
                 self.norm(x), *args, **kwargs
             )
-        out = self.wrapped_component(self.norm(x), *args, **kwargs)
+        else:
+            out = self.wrapped_component(self.norm(x), *args, **kwargs)
 
         out = maybe_apply_dropout(
             out,
