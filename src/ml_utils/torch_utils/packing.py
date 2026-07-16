@@ -429,4 +429,4 @@ def get_packed_mean_loss(
         th.Tensor: The combined mean loss as a scalar tensor.
     """
     weighted_losses = get_packed_mean_aggregation(packed_losses, cu_seqlens)
-    return th.sum(weighted_losses) / len(weighted_losses)
+    return th.mean(weighted_losses)
