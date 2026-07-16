@@ -410,7 +410,9 @@ def get_packed_mean_aggregation(
     """
     lengths = th.diff(cu_seqlens)
     sums = get_packed_sum_aggregation(packed_values, cu_seqlens)
-    return sums / lengths.view((-1,) + (1,) * (packed_values.ndim - 1))
+
+    safe_lengths = lengths.clamp(min=1).view((-1,) + (1,) * (packed_values.ndim - 1))
+    return sums / safe_lengths
 
 
 def get_packed_mean_loss(
