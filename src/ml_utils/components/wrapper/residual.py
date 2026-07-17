@@ -28,7 +28,10 @@ class ResidualConfig:
         use_layer_scale: Whether to use layer scaling.
         layer_scale_init_epsilon: Initial value for layer scaling.
         layer_scale_init_method: Method for initializing layer scaling.
+        drop_path_rate: Doesn't work, kept to not break configurations.
+        dropout_rate: Doesn't work, kept to not break configurations.
     """
+    # TODO(Andreas): Change docstring, when dropout/drop_path properly supported.
 
     norm_name: Literal["layer", "rms"] | None = "rms"
     norm_eps: float = 1e-5
@@ -132,6 +135,9 @@ class Residual(Wrapper):
         **kwargs,
     ) -> jt.Float[th.Tensor, "*batches dim"]:
         if self.has_layer_scale:
+            # TODO(Andreas): Fix wrong early return.
+            # To properly apply stochastic depth for packed layouts we need cu_seqlens.
+            # This is generally not passed to MLP, need to consider what to do.
             return x + self.layer_scale * self.wrapped_component(
                 self.norm(x), *args, **kwargs
             )
