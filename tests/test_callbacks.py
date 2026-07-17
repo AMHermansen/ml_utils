@@ -86,7 +86,7 @@ def test_load_pretrained_weights_overrides_random_init(tmp_path: Path) -> None:
     )
 
     assert capture.captured is not None
-    th.testing.assert_close(capture.captured, expected_weight)
+    th.testing.assert_close(capture.captured.cpu(), expected_weight.cpu())
 
 
 def test_load_pretrained_weights_does_not_restore_optimizer_state(
@@ -129,4 +129,4 @@ def test_load_pretrained_weights_strict_false_tolerates_missing_keys(
     )
 
     assert capture.captured is not None
-    th.testing.assert_close(capture.captured, expected_weight)
+    th.testing.assert_close(capture.captured.cpu(), expected_weight.cpu())
