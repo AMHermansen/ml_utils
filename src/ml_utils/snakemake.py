@@ -264,6 +264,23 @@ def add_learning_rate_monitor_command(
     )
 
 
+def _tags_append_command(key: str, tags: list[str] | None) -> str:
+    """Builds the ``--<key>.tags+='<tag>'`` override fragment for each tag.
+
+    Args:
+        key: The jsonargparse config target owning the ``tags`` field, e.g.
+            "trainer.logger.init_args".
+        tags: A list of tags to append, or None/empty for no override.
+
+    Returns:
+        A space-separated string of append overrides, or an empty string if
+        ``tags`` is None or empty.
+    """
+    if not tags:
+        return ""
+    return " ".join(f"--{key}.tags+='{tag}'" for tag in tags)
+
+
 def add_wandb_logger_command(
     project: str,
     name: str,
@@ -293,11 +310,9 @@ def add_wandb_logger_command(
         save_dir=save_dir,
         **kwargs,
     )
-    if not tags:
+    tags_command = _tags_append_command("trainer.logger.init_args", tags)
+    if not tags_command:
         return base_command
-    tags_command = " ".join(
-        f"--trainer.logger.init_args.tags+='{tag}'" for tag in tags
-    )
     return f"{base_command} {tags_command}"
 
 
@@ -324,6 +339,7 @@ def add_wandb_csv_logger_command(
     project: str,
     name: str,
     save_dir: Path,
+    tags: list[str] | None = None,
     **kwargs,
 ) -> str:
     """Generates a command string to add a WandbCSVLogger to a Snakemake workflow.
@@ -332,13 +348,14 @@ def add_wandb_csv_logger_command(
         project: The name of the Weights & Biases project.
         name: The name of the experiment/run.
         save_dir: The directory where logs will be saved.
+        tags: A list of tags to associate with the run.
         **kwargs: Additional keyword arguments to pass to the WandbCSVLogger.
 
     Returns:
         A command string to be used in a Snakemake workflow for adding the
         WandbCSVLogger.
     """
-    return build_class_command(
+    base_command = build_class_command(
         "trainer.logger",
         WandbCSVLogger,
         False,
@@ -347,3 +364,7 @@ def add_wandb_csv_logger_command(
         save_dir=save_dir,
         **kwargs,
     )
+    tags_command = _tags_append_command("trainer.logger.init_args", tags)
+    if not tags_command:
+        return base_command
+    return f"{base_command} {tags_command}"

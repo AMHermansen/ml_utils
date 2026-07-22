@@ -41,6 +41,7 @@ class WandbCSVLogger(Logger):
         name: str | None = None,
         project: str | None = None,
         version: str | None = None,
+        tags: list[str] | None = None,
         wandb_kwargs: dict[str, Any] | None = None,
         csv_kwargs: dict[str, Any] | None = None,
     ) -> None:
@@ -54,6 +55,7 @@ class WandbCSVLogger(Logger):
             version: Shared run id/version used for both loggers. If None,
                 one is generated so the CSV log directory and the WandB run
                 id always match.
+            tags: Tags to attach to the WandB run.
             wandb_kwargs: Additional keyword arguments forwarded to
                 ``WandbLogger``.
             csv_kwargs: Additional keyword arguments forwarded to
@@ -69,6 +71,7 @@ class WandbCSVLogger(Logger):
             name=name,
             project=project,
             version=version,
+            tags=tags,
             **(wandb_kwargs or {}),
         )
         self._csv_logger = CSVLogger(
@@ -161,7 +164,7 @@ class WandBSaveConfigCallback(SaveConfigCallback):
     def save_config(
         self, trainer: Trainer, pl_module: LightningModule, stage: str
     ) -> None:
-        if isinstance(trainer.logger, WandbLogger):
+        if isinstance(trainer.logger, (WandbLogger, WandbCSVLogger)):
             logger = cast("WandbLogger", trainer.logger)
             assert trainer.log_dir is not None, "Trainer log_dir is None."
             experiment = logger.experiment

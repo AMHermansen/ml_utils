@@ -27,6 +27,17 @@ def test_shared_version_links_wandb_and_csv_logs(logger: WandbCSVLogger) -> None
     assert logger.version == logger.wandb_logger.version
 
 
+def test_tags_are_forwarded_to_wandb_logger(tmp_path: Path) -> None:
+    logger = WandbCSVLogger(
+        save_dir=tmp_path,
+        project="test-project",
+        name="test-run",
+        tags=["a", "b"],
+        wandb_kwargs={"offline": True},
+    )
+    assert set(logger.wandb_logger.experiment.tags) == {"a", "b"}
+
+
 def test_explicit_version_is_passed_through_unchanged(tmp_path: Path) -> None:
     logger = WandbCSVLogger(
         save_dir=tmp_path,

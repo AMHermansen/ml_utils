@@ -133,6 +133,15 @@ def test_wandb_csv_logger_command_round_trips() -> None:
     assert logger.init_args.save_dir == "log_dir"
 
 
+def test_wandb_csv_logger_command_appends_tags() -> None:
+    command = add_wandb_csv_logger_command(
+        project="proj", name="run1", save_dir=Path("log_dir"), tags=["a", "b"]
+    )
+    assert command.endswith(
+        "--trainer.logger.init_args.tags+='a' --trainer.logger.init_args.tags+='b'"
+    )
+
+
 def test_build_class_command_append_form() -> None:
     command = build_class_command(
         "trainer.callbacks", EarlyStopping, True, monitor="val_loss"
