@@ -53,7 +53,7 @@ def setup_layer_scale(config: ResidualConfig | None, dim: int) -> nn.Parameter |
     Returns:
         A learnable parameter for layer scaling, or None if no layer scaling is applied.
     """
-    if config is None:
+    if config is None or not config.use_layer_scale:
         return None
     if config.layer_scale_init_method == "constant":
         return nn.Parameter(config.layer_scale_init_epsilon * th.ones(dim))

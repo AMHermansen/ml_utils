@@ -61,6 +61,39 @@ def test_prenorm_residual_forward_shape(
     assert out.shape == tensor.shape
 
 
+def test_residual_use_layer_scale_false_has_no_layer_scale_param():
+    mlp = SwiGLUMLP(16)
+    wrapper = Residual(mlp, ResidualConfig(use_layer_scale=False))
+    assert wrapper.layer_scale is None
+    assert not wrapper.has_layer_scale
+
+
+def test_residual_use_layer_scale_true_has_layer_scale_param():
+    mlp = SwiGLUMLP(16)
+    wrapper = Residual(mlp, ResidualConfig(use_layer_scale=True))
+    assert wrapper.layer_scale is not None
+    assert wrapper.has_layer_scale
+
+
+@given(shape=random_shape_strategy(), data=st.data())
+@settings(deadline=10000)
+def test_residual_use_layer_scale_false_forward_without_cu_seqlens_kwarg(shape, data):
+    """Mirrors TransformerEncoderBlock's MLP branch, which calls the residual
+    wrapper as `self._feed_forward(x)` with no `cu_seqlens` kwarg. With
+    `use_layer_scale=False` and the default `drop_path_rate=0.0`, this must
+    not raise the packed-input `cu_seqlens` assertion.
+    """
+    tensor = data.draw(float_tensors(shape=shape))
+    dim = shape[-1]
+    mlp = SwiGLUMLP(dim)
+    config = ResidualConfig(
+        use_layer_scale=False, drop_path_rate=0.0, input_format="packed"
+    )
+    wrapper = Residual(mlp, config)
+    out = wrapper(tensor)
+    assert out.shape == tensor.shape
+
+
 @given(
     shape=random_shape_strategy(),
     context_dim=context_dim_strategy,
