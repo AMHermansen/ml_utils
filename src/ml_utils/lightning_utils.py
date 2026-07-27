@@ -14,7 +14,7 @@ from lightning.pytorch.loggers import CSVLogger, Logger, WandbLogger
 from torch.nn import Module
 from typing_extensions import override
 
-from ml_utils.torch_utils.optim import Muon, suitable_for_muon
+from ml_utils.torch_utils.optim import AdamWS, Muon, suitable_for_muon
 
 if TYPE_CHECKING:
     from lightning.pytorch.callbacks import ModelCheckpoint
@@ -186,7 +186,7 @@ class LightningConfig:
         scheduler_config: Configuration for the scheduler.
     """
 
-    optimizer_class: type[th.optim.Optimizer] = field(default=th.optim.AdamW)
+    optimizer_class: type[th.optim.Optimizer] = field(default=AdamWS)
     optimizer_kwargs: dict[str, Any] = field(default_factory=dict)
     scheduler_class: type[th.optim.lr_scheduler.LRScheduler] | None = None
     scheduler_kwargs: dict[str, Any] = field(default_factory=dict)
