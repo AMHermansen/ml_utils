@@ -7,7 +7,7 @@ from torch import nn
 from typing_extensions import override
 
 from ml_utils.components.base import BaseComponent
-from ml_utils.torch_utils.misc import append_dimensions
+from ml_utils.torch_utils.misc import append_dimensions, ParameterNoWeightDecay
 from ml_utils.utils import exists
 
 from .base import Wrapper
@@ -56,9 +56,9 @@ def setup_layer_scale(config: ResidualConfig | None, dim: int) -> nn.Parameter |
     if config is None or not config.use_layer_scale:
         return None
     if config.layer_scale_init_method == "constant":
-        return nn.Parameter(config.layer_scale_init_epsilon * th.ones(dim))
+        return ParameterNoWeightDecay(config.layer_scale_init_epsilon * th.ones(dim))
     if config.layer_scale_init_method == "uniform":
-        return nn.Parameter(
+        return ParameterNoWeightDecay(
             th.empty(dim).uniform_(0, 2 * config.layer_scale_init_epsilon)
         )
     raise ValueError(f"Unknown init_method: {config.layer_scale_init_method}")
