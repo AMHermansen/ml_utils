@@ -25,6 +25,7 @@ from ml_utils.snakemake import (
     add_early_stopping_command,
     add_learning_rate_monitor_command,
     add_snakemake_confirm_callback_command,
+    add_wandb_and_csv_logger_command,
     add_wandb_csv_logger_command,
     add_wandb_logger_command,
     build_class_command,
@@ -121,25 +122,39 @@ def test_csv_logger_command_round_trips() -> None:
     assert logger.init_args.name == "csv_logs"
 
 
-def test_wandb_csv_logger_command_round_trips() -> None:
-    logger = _parse(
-        add_wandb_csv_logger_command(
+def test_wandb_and_csv_logger_command_round_trips() -> None:
+    loggers = _parse(
+        add_wandb_and_csv_logger_command(
             project="proj", name="run1", save_dir=Path("log_dir")
         )
     ).trainer.logger
-    assert logger.class_path.endswith("WandbCSVLogger")
-    assert logger.init_args.project == "proj"
-    assert logger.init_args.name == "run1"
-    assert logger.init_args.save_dir == "log_dir"
+    assert len(loggers) == 2
+    wandb_logger, csv_logger = loggers
+    assert wandb_logger.class_path.endswith("WandbLogger")
+    assert wandb_logger.init_args.project == "proj"
+    assert wandb_logger.init_args.name == "run1"
+    assert wandb_logger.init_args.save_dir == "log_dir"
+    assert csv_logger.class_path.endswith("CSVLogger")
+    assert csv_logger.init_args.save_dir == "log_dir"
+    assert csv_logger.init_args.name == "csv_logs"
 
 
-def test_wandb_csv_logger_command_appends_tags() -> None:
-    command = add_wandb_csv_logger_command(
+def test_wandb_and_csv_logger_command_appends_tags() -> None:
+    command = add_wandb_and_csv_logger_command(
         project="proj", name="run1", save_dir=Path("log_dir"), tags=["a", "b"]
     )
-    assert command.endswith(
-        "--trainer.logger.init_args.tags+='a' --trainer.logger.init_args.tags+='b'"
-    )
+    assert "--trainer.logger.tags+='a' --trainer.logger.tags+='b'" in command
+
+
+def test_wandb_csv_logger_command_is_deprecated() -> None:
+    with pytest.warns(DeprecationWarning, match="add_wandb_and_csv_logger_command"):
+        command = add_wandb_csv_logger_command(
+            project="proj", name="run1", save_dir=Path("log_dir")
+        )
+    loggers = _parse(command).trainer.logger
+    assert len(loggers) == 2
+    assert loggers[0].class_path.endswith("WandbLogger")
+    assert loggers[1].class_path.endswith("CSVLogger")
 
 
 def test_build_class_command_append_form() -> None:

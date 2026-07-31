@@ -1,7 +1,6 @@
 """Modules and utilities for PyTorch Lightning integration."""
 
-from argparse import Namespace
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from itertools import chain
 from pathlib import Path
@@ -10,153 +9,15 @@ from typing import TYPE_CHECKING, Any, cast
 import torch as th
 from lightning import LightningModule, Trainer
 from lightning.pytorch.cli import SaveConfigCallback
-from lightning.pytorch.loggers import CSVLogger, Logger, WandbLogger
-from torch.nn import Module
+from lightning.pytorch.loggers import WandbLogger
 from typing_extensions import override
 
 from ml_utils.torch_utils.optim import AdamWS, Muon, suitable_for_muon
 
 if TYPE_CHECKING:
-    from lightning.pytorch.callbacks import ModelCheckpoint
     from lightning.pytorch.utilities.types import (
         OptimizerLRSchedulerConfig,
     )
-    from wandb.sdk.wandb_run import Run
-
-
-class WandbCSVLogger(Logger):
-    """Lightning logger that duplicates logging to WandB and a local CSV file.
-
-    Composes a ``WandbLogger`` and a ``CSVLogger`` and forwards every call to
-    both. This is deliberately composition rather than multiple inheritance:
-    ``WandbLogger`` and ``CSVLogger`` both override the same methods (e.g.
-    ``log_metrics``, ``log_hyperparams``) without calling ``super()``, so
-    inheriting from both would silently drop one implementation depending on
-    MRO. Explicit forwarding avoids that hazard.
-    """
-
-    def __init__(
-        self,
-        save_dir: str | Path,
-        name: str | None = None,
-        project: str | None = None,
-        version: str | None = None,
-        tags: list[str] | None = None,
-        wandb_kwargs: dict[str, Any] | None = None,
-        csv_kwargs: dict[str, Any] | None = None,
-    ) -> None:
-        """Constructs the combined WandB and CSV logger.
-
-        Args:
-            save_dir: Directory under which both the WandB run and the CSV
-                logs are saved.
-            name: Experiment name, forwarded to both loggers.
-            project: WandB project name.
-            version: Shared run id/version used for both loggers. If None,
-                one is generated so the CSV log directory and the WandB run
-                id always match.
-            tags: Tags to attach to the WandB run.
-            wandb_kwargs: Additional keyword arguments forwarded to
-                ``WandbLogger``.
-            csv_kwargs: Additional keyword arguments forwarded to
-                ``CSVLogger``.
-        """
-        if version is None:
-            import wandb.util
-
-            version = wandb.util.generate_id()
-
-        self._wandb_logger = WandbLogger(
-            save_dir=str(save_dir),
-            name=name,
-            project=project,
-            version=version,
-            tags=tags,
-            **(wandb_kwargs or {}),
-        )
-        self._csv_logger = CSVLogger(
-            save_dir=str(save_dir),
-            name=name or "csv_logs",
-            version=version,
-            **(csv_kwargs or {}),
-        )
-
-    @property
-    def wandb_logger(self) -> WandbLogger:
-        """The underlying ``WandbLogger`` instance."""
-        return self._wandb_logger
-
-    @property
-    def csv_logger(self) -> CSVLogger:
-        """The underlying ``CSVLogger`` instance."""
-        return self._csv_logger
-
-    @property
-    def experiment(self) -> "Run":
-        """The WandB run object.
-
-        For direct CSV file access, use ``csv_logger.experiment`` instead.
-        """
-        return self._wandb_logger.experiment
-
-    @property
-    @override
-    def name(self) -> str | None:
-        """The experiment name, as reported by the WandB logger."""
-        return self._wandb_logger.name
-
-    @property
-    @override
-    def version(self) -> str | int | None:
-        """The shared run id/version used by both loggers."""
-        return self._wandb_logger.version
-
-    @property
-    @override
-    def save_dir(self) -> str | None:
-        """The directory both loggers save into."""
-        return self._wandb_logger.save_dir
-
-    @override
-    def log_metrics(
-        self, metrics: Mapping[str, float], step: int | None = None
-    ) -> None:
-        """Logs metrics to both WandB and the CSV file."""
-        self._wandb_logger.log_metrics(metrics, step)
-        self._csv_logger.log_metrics(
-            cast("dict[str, th.Tensor | float]", dict(metrics)), step
-        )
-
-    @override
-    def log_hyperparams(
-        self, params: dict[str, Any] | Namespace, *args: Any, **kwargs: Any
-    ) -> None:
-        """Logs hyperparameters to both WandB and the CSV file."""
-        self._wandb_logger.log_hyperparams(params, *args, **kwargs)
-        self._csv_logger.log_hyperparams(params)
-
-    @override
-    def log_graph(self, model: Module, input_array: th.Tensor | None = None) -> None:
-        """Logs the model graph to WandB (unsupported by the CSV logger)."""
-        self._wandb_logger.log_graph(model, input_array)
-
-    @override
-    def save(self) -> None:
-        """Flushes both loggers to disk/network."""
-        self._wandb_logger.save()
-        self._csv_logger.save()
-
-    @override
-    def finalize(self, status: str) -> None:
-        """Finalizes both loggers at the end of a run."""
-        self._wandb_logger.finalize(status)
-        self._csv_logger.finalize(status)
-
-    @override
-    def after_save_checkpoint(self, checkpoint_callback: "ModelCheckpoint") -> None:
-        """Notifies both loggers that a checkpoint was saved."""
-        self._wandb_logger.after_save_checkpoint(checkpoint_callback)
-        self._csv_logger.after_save_checkpoint(checkpoint_callback)
 
 
 class WandBSaveConfigCallback(SaveConfigCallback):
@@ -164,11 +25,13 @@ class WandBSaveConfigCallback(SaveConfigCallback):
     def save_config(
         self, trainer: Trainer, pl_module: LightningModule, stage: str
     ) -> None:
-        if isinstance(trainer.logger, (WandbLogger, WandbCSVLogger)):
-            logger = cast("WandbLogger", trainer.logger)
+        wandb_logger = next(
+            (logger for logger in trainer.loggers if isinstance(logger, WandbLogger)),
+            None,
+        )
+        if wandb_logger is not None:
             assert trainer.log_dir is not None, "Trainer log_dir is None."
-            experiment = logger.experiment
-            experiment.log_artifact(
+            wandb_logger.experiment.log_artifact(
                 artifact_or_path=Path(trainer.log_dir, self.config_filename),
                 name="cli_config",
             )

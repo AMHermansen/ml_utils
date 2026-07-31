@@ -1,10 +1,11 @@
 """Module containing functionality to help with Snakemake workflows."""
 
 import inspect
+import warnings
 from collections.abc import Mapping
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from lightning.pytorch.callbacks import (
     Callback,
@@ -14,8 +15,6 @@ from lightning.pytorch.callbacks import (
 )
 from lightning.pytorch.loggers import CSVLogger, WandbLogger
 from typing_extensions import override
-
-from ml_utils.lightning_utils import WandbCSVLogger
 
 if TYPE_CHECKING:
     import lightning.pytorch as pl
@@ -335,6 +334,57 @@ def add_csv_logger_command(save_dir: Path) -> str:
     )
 
 
+def add_wandb_and_csv_logger_command(
+    project: str,
+    name: str,
+    save_dir: Path,
+    tags: list[str] | None = None,
+    wandb_kwargs: dict[str, Any] | None = None,
+    csv_kwargs: dict[str, Any] | None = None,
+) -> str:
+    """Generates a command string registering both a WandbLogger and CSVLogger.
+
+    Registers both loggers as a Lightning logger list (``trainer.logger``
+    accepts an ``Iterable[Logger]``), so each is constructed independently -
+    its own run id/version - exactly as if used standalone. This is the
+    recommended replacement for the deprecated
+    ``add_wandb_csv_logger_command``, which built a single combined logger
+    class that could cause WandB's console-log capture to attach to the wrong
+    run.
+
+    Args:
+        project: The name of the Weights & Biases project.
+        name: The name of the experiment/run.
+        save_dir: The directory where logs will be saved.
+        tags: A list of tags to associate with the WandB run.
+        wandb_kwargs: Additional keyword arguments to pass to the WandbLogger.
+        csv_kwargs: Additional keyword arguments to pass to the CSVLogger.
+
+    Returns:
+        A command string to be used in a Snakemake workflow for adding both
+        the WandbLogger and CSVLogger.
+    """
+    wandb_command = build_class_command(
+        "trainer.logger",
+        WandbLogger,
+        True,
+        project=project,
+        name=name,
+        save_dir=save_dir,
+        **(wandb_kwargs or {}),
+    )
+    tags_command = _tags_append_command("trainer.logger", tags)
+    csv_command = build_class_command(
+        "trainer.logger",
+        CSVLogger,
+        True,
+        save_dir=save_dir,
+        name="csv_logs",
+        **(csv_kwargs or {}),
+    )
+    return " ".join(part for part in (wandb_command, tags_command, csv_command) if part)
+
+
 def add_wandb_csv_logger_command(
     project: str,
     name: str,
@@ -342,29 +392,26 @@ def add_wandb_csv_logger_command(
     tags: list[str] | None = None,
     **kwargs,
 ) -> str:
-    """Generates a command string to add a WandbCSVLogger to a Snakemake workflow.
+    """Deprecated: use ``add_wandb_and_csv_logger_command`` instead.
 
     Args:
         project: The name of the Weights & Biases project.
         name: The name of the experiment/run.
         save_dir: The directory where logs will be saved.
-        tags: A list of tags to associate with the run.
-        **kwargs: Additional keyword arguments to pass to the WandbCSVLogger.
+        tags: A list of tags to associate with the WandB run.
+        **kwargs: Additional keyword arguments to pass through to
+            ``add_wandb_and_csv_logger_command``.
 
     Returns:
-        A command string to be used in a Snakemake workflow for adding the
-        WandbCSVLogger.
+        A command string to be used in a Snakemake workflow for adding both
+        the WandbLogger and CSVLogger.
     """
-    base_command = build_class_command(
-        "trainer.logger",
-        WandbCSVLogger,
-        False,
-        project=project,
-        name=name,
-        save_dir=save_dir,
-        **kwargs,
+    warnings.warn(
+        "add_wandb_csv_logger_command is deprecated; use "
+        "add_wandb_and_csv_logger_command instead.",
+        DeprecationWarning,
+        stacklevel=2,
     )
-    tags_command = _tags_append_command("trainer.logger.init_args", tags)
-    if not tags_command:
-        return base_command
-    return f"{base_command} {tags_command}"
+    return add_wandb_and_csv_logger_command(
+        project=project, name=name, save_dir=save_dir, tags=tags, **kwargs
+    )
