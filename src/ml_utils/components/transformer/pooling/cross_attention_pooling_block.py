@@ -1,4 +1,4 @@
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import partial
 from typing import TypeAlias
 
@@ -85,8 +85,15 @@ class CrossAttentionPoolingBlock(BaseComponent):
             if context_dim
             else partial(Residual, config=config.residual_config)
         )
+        residual_wrapper_no_layer_scale = (
+            partial(
+                ResidualWithContext,
+                context_dim=context_dim,
+                config=replace(config.residual_config, use_layer_scale=False),
+            )
+        )
 
-        self.cross_attention = residual_wrapper(
+        self.cross_attention = residual_wrapper_no_layer_scale(
             PackedCrossAttention(
                 in_features=in_features, config=config.cross_attention_config
             ),
