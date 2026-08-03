@@ -45,10 +45,7 @@ class PairFormerBlock(nn.Module):
         self._pair_features = pair_features
         self._config = config
 
-        residual_cfg = ResidualConfig(
-            norm_name=config.norm_type,
-            input_format="unpacked",
-        )
+        residual_cfg = ResidualConfig(norm_name=config.norm_type)
 
         self.triangle_multiplication_outgoing = Residual(
             TriangleMultiplication(
@@ -163,30 +160,57 @@ class PairFormerBlock(nn.Module):
         """Current SwiGLU backend (read from single_mlp, warns if ambiguous)."""
         if self._config.compile_modules:  # torch compile forces math path.
             return "math"
-        if self.single_mlp.swiglu_backend != self.pair_mlp.swiglu_backend:
+        assert isinstance(self.single_mlp.wrapped_component, SwiGLUMLP)
+        assert isinstance(self.pair_mlp.wrapped_component, SwiGLUMLP)
+        if (
+            self.single_mlp.wrapped_component.swiglu_backend
+            != self.pair_mlp.wrapped_component.swiglu_backend
+        ):
             self._logger.warning("Ambiguous swiglu backend")
-        return self.single_mlp.swiglu_backend
+        return self.single_mlp.wrapped_component.swiglu_backend
 
     @swiglu_backend.setter
     def swiglu_backend(self, swiglu_backend: SwiGLUBackends) -> None:
         if self._config.compile_modules:
             return
-        self.single_mlp.swiglu_backend = swiglu_backend
-        self.pair_mlp.swiglu_backend = swiglu_backend
+        assert isinstance(self.single_mlp.wrapped_component, SwiGLUMLP)
+        assert isinstance(self.pair_mlp.wrapped_component, SwiGLUMLP)
+        self.single_mlp.wrapped_component.swiglu_backend = swiglu_backend
+        self.pair_mlp.wrapped_component.swiglu_backend = swiglu_backend
 
     @property
     def attention_bias_mode(self) -> AttentionBiasMode:
         """Current attention bias backend (warns if ambiguous across sub-modules)."""
+        assert isinstance(self.single_attention.wrapped_component, SelfAttentionBias)
+        assert isinstance(
+            self.triangle_attention_ending.wrapped_component, TriangleAttention
+        )
+        assert isinstance(
+            self.triangle_attention_starting.wrapped_component, TriangleAttention
+        )
         if not (
-            self.single_attention.attention_bias_mode
-            == self.triangle_attention_ending.attention_bias_mode
-            == self.triangle_attention_starting.attention_bias_mode
+            self.single_attention.wrapped_component.attention_bias_mode
+            == self.triangle_attention_ending.wrapped_component.attention_bias_mode
+            == self.triangle_attention_starting.wrapped_component.attention_bias_mode
         ):
             self._logger.warning("Ambiguous attention bias backend")
-        return self.single_attention.attention_bias_mode
+        return self.single_attention.wrapped_component.attention_bias_mode
 
     @attention_bias_mode.setter
     def attention_bias_mode(self, attention_bias_mode: AttentionBiasMode) -> None:
-        self.single_attention.attention_bias_mode = attention_bias_mode
-        self.triangle_attention_ending.attention_bias_mode = attention_bias_mode
-        self.triangle_attention_starting.attention_bias_mode = attention_bias_mode
+        assert isinstance(self.single_attention.wrapped_component, SelfAttentionBias)
+        assert isinstance(
+            self.triangle_attention_ending.wrapped_component, TriangleAttention
+        )
+        assert isinstance(
+            self.triangle_attention_starting.wrapped_component, TriangleAttention
+        )
+        self.single_attention.wrapped_component.attention_bias_mode = (
+            attention_bias_mode
+        )
+        self.triangle_attention_ending.wrapped_component.attention_bias_mode = (
+            attention_bias_mode
+        )
+        self.triangle_attention_starting.wrapped_component.attention_bias_mode = (
+            attention_bias_mode
+        )

@@ -8,6 +8,7 @@ from torch import nn
 from typing_extensions import override
 
 from ml_utils.components.base import BaseComponent
+from ml_utils.components.wrapper.base import PackedAdapter
 from ml_utils.utils import default
 
 from ._triton_swiglu import math_swiglu, triton_swiglu
@@ -207,3 +208,40 @@ class SwiGLUMLP(BaseComponent):
         self, tensor: jt.Float[th.Tensor, "... in_features"]
     ) -> jt.Float[th.Tensor, "... in_features"]:
         return self._out_proj(self._activation(self._in_proj(tensor)))
+
+
+class PackedSwiGLUMLP(PackedAdapter):
+    """Adapts SwiGLUMLP to the PackedBaseComponent contract.
+
+    SwiGLUMLP itself is packed/unpacked-agnostic (a plain per-token MLP with no
+    sequence-boundary dependency) and stays that way - this adapter exists purely
+    so it can be wrapped by a packed-format Residual alongside genuinely packed
+    components (attention).
+
+    Args:
+        in_features: Number of input features.
+        config: Configuration for the SwiGLU MLP. See `SwiGLUMLPConfig`.
+    """
+
+    def __init__(
+        self,
+        in_features: int,
+        config: SwiGLUMLPConfig | None = None,
+    ) -> None:
+        """Constructor for PackedSwiGLUMLP.
+
+        Args:
+            in_features: Number of input features.
+            config: Configuration for the SwiGLU MLP. See `SwiGLUMLPConfig`.
+        """
+        super().__init__(SwiGLUMLP(in_features, config))
+
+    @property
+    def swiglu_backend(self) -> SwiGLUBackends:
+        assert isinstance(self.wrapped_component, SwiGLUMLP)
+        return self.wrapped_component.swiglu_backend
+
+    @swiglu_backend.setter
+    def swiglu_backend(self, backend: SwiGLUBackends) -> None:
+        assert isinstance(self.wrapped_component, SwiGLUMLP)
+        self.wrapped_component.swiglu_backend = backend

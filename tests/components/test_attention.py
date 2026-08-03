@@ -1,3 +1,5 @@
+import inspect
+
 import pytest
 import torch as th
 import torch.cuda
@@ -5,7 +7,13 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from ml_utils.components import PackedSelfAttention
-from ml_utils.components.attention import FlashAttentionKWArgs, SelfAttentionConfig
+from ml_utils.components.attention import (
+    CrossAttentionConfig,
+    FlashAttentionKWArgs,
+    PackedCrossAttention,
+    SelfAttentionConfig,
+)
+from ml_utils.components.base import PackedBaseComponent
 from tests.helpers import MILD_TOLERANCE, float_tensors
 
 DEVICE = th.device("cuda" if th.cuda.is_available() else "cpu")
@@ -175,3 +183,78 @@ def test_use_flash_attention_setter_toggles(nheads_dim):
     assert attn._use_flash_attention is False
     attn.use_flash_attention = True
     assert attn._use_flash_attention is True
+
+
+def test_packed_cross_attention_signature_binds_consistently():
+    """Guards the cu_seqlens_q->cu_seqlens / max_seqlen_q->max_seqlen rename and
+    the kv_sequence reorder, without needing CUDA - checks the exact parameter
+    order directly rather than relying on a computed result.
+    """
+    params = list(inspect.signature(PackedCrossAttention.forward).parameters)
+    assert params == [
+        "self",
+        "x",
+        "cu_seqlens",
+        "kv_sequence",
+        "cu_seqlens_kv",
+        "max_seqlen",
+        "max_seqlen_kv",
+    ]
+
+
+def test_packed_cross_attention_is_a_packed_base_component():
+    attn = PackedCrossAttention(
+        in_features=32,
+        config=CrossAttentionConfig(nheads=2, use_flash_attention=False),
+    )
+    assert isinstance(attn, PackedBaseComponent)
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="requires cuda")
+def test_packed_cross_attention_renamed_signature_forward_shape():
+    """Guards the cu_seqlens_q->cu_seqlens / max_seqlen_q->max_seqlen rename and
+    reorder (kv_sequence now after cu_seqlens): calling with the new signature
+    produces the expected output shape.
+    """
+    dim = 32
+    attn = PackedCrossAttention(
+        in_features=dim,
+        config=CrossAttentionConfig(nheads=2, use_flash_attention=False),
+    )
+    cu_seqlens = th.tensor([0, 2, 5], dtype=th.int32)
+    cu_seqlens_kv = th.tensor([0, 3, 7], dtype=th.int32)
+    x = th.randn(5, dim)
+    kv_sequence = th.randn(7, dim)
+
+    out = attn(
+        x, cu_seqlens, kv_sequence, cu_seqlens_kv, max_seqlen=None, max_seqlen_kv=None
+    )
+
+    assert out.shape == x.shape
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="requires cuda")
+def test_packed_cross_attention_keyword_call_matches_positional_call():
+    """Confirms the renamed params bind correctly whether called positionally or
+    by keyword - guards against a silent parameter-order mistake in the rename.
+    """
+    th.manual_seed(0)
+    dim = 32
+    attn = PackedCrossAttention(
+        in_features=dim,
+        config=CrossAttentionConfig(nheads=2, use_flash_attention=False),
+    )
+    cu_seqlens = th.tensor([0, 2, 5], dtype=th.int32)
+    cu_seqlens_kv = th.tensor([0, 3, 7], dtype=th.int32)
+    x = th.randn(5, dim)
+    kv_sequence = th.randn(7, dim)
+
+    out_positional = attn(x, cu_seqlens, kv_sequence, cu_seqlens_kv)
+    out_keyword = attn(
+        x,
+        cu_seqlens=cu_seqlens,
+        kv_sequence=kv_sequence,
+        cu_seqlens_kv=cu_seqlens_kv,
+    )
+
+    th.testing.assert_close(out_positional, out_keyword)

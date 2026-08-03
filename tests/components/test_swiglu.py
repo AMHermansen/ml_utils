@@ -3,7 +3,8 @@ import torch as th
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from ml_utils.components.swiglu import SwiGLU, SwiGLUMLP
+from ml_utils.components.base import PackedBaseComponent
+from ml_utils.components.swiglu import PackedSwiGLUMLP, SwiGLU, SwiGLUMLP
 from tests.helpers import float_tensors
 
 CUDA_AVAILABLE = th.cuda.is_available()
@@ -125,3 +126,38 @@ def test_swiglu_triton_vs_math(batch, seq, dim, mode, dtype, data):
 
     assert x_math.grad.shape == x_triton.grad.shape
     _assert_close_metrics(x_math, x_triton, **tolerances)
+
+
+def test_packed_swiglu_mlp_is_a_packed_base_component():
+    mlp = PackedSwiGLUMLP(16)
+    assert isinstance(mlp, PackedBaseComponent)
+
+
+@given(
+    batch=st.integers(min_value=1, max_value=8),
+    dim=st.integers(min_value=2, max_value=128),
+    data=st.data(),
+)
+@settings(deadline=10_000)
+def test_packed_swiglu_mlp_ignores_cu_seqlens(batch, dim, data):
+    """`PackedSwiGLUMLP`'s output is identical regardless of what `cu_seqlens`
+    is passed - it's accepted purely to satisfy the `PackedBaseComponent`
+    contract and is never used in the computation.
+    """
+    x = data.draw(float_tensors(shape=(batch, dim)))
+    mlp = PackedSwiGLUMLP(dim)
+    cu_seqlens = th.tensor([0, batch], dtype=th.int32)
+
+    out_with_cu_seqlens = mlp(x, cu_seqlens)
+    out_direct = mlp.wrapped_component(x)
+
+    assert th.equal(out_with_cu_seqlens, out_direct)
+
+
+def test_packed_swiglu_mlp_swiglu_backend_reaches_wrapped_component():
+    mlp = PackedSwiGLUMLP(16)
+    assert mlp.swiglu_backend == mlp.wrapped_component.swiglu_backend
+
+    new_backend = "math" if mlp.swiglu_backend != "math" else "triton"
+    mlp.swiglu_backend = new_backend
+    assert mlp.wrapped_component.swiglu_backend == new_backend

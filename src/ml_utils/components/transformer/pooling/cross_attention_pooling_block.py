@@ -8,8 +8,12 @@ from typing_extensions import override
 
 from ml_utils.components.attention import CrossAttentionConfig, PackedCrossAttention
 from ml_utils.components.base import BaseComponent
-from ml_utils.components.swiglu import SwiGLUBackends, SwiGLUMLP, SwiGLUMLPConfig
-from ml_utils.components.wrapper import Residual, ResidualConfig, ResidualWithContext
+from ml_utils.components.swiglu import PackedSwiGLUMLP, SwiGLUBackends, SwiGLUMLPConfig
+from ml_utils.components.wrapper import (
+    PackedResidual,
+    PackedResidualWithContext,
+    ResidualConfig,
+)
 from ml_utils.torch_utils.types import CulensTensor, PackedTensor
 from ml_utils.utils import exists
 
@@ -78,19 +82,17 @@ class CrossAttentionPoolingBlock(BaseComponent):
         self._context_dim = context_dim
         residual_wrapper = (
             partial(
-                ResidualWithContext,
+                PackedResidualWithContext,
                 context_dim=context_dim,
                 config=config.residual_config,
             )
             if context_dim
-            else partial(Residual, config=config.residual_config)
+            else partial(PackedResidual, config=config.residual_config)
         )
-        residual_wrapper_no_layer_scale = (
-            partial(
-                ResidualWithContext,
-                context_dim=context_dim,
-                config=replace(config.residual_config, use_layer_scale=False),
-            )
+        residual_wrapper_no_layer_scale = partial(
+            PackedResidualWithContext,
+            context_dim=context_dim,
+            config=replace(config.residual_config, use_layer_scale=False),
         )
 
         self.cross_attention = residual_wrapper_no_layer_scale(
@@ -99,7 +101,7 @@ class CrossAttentionPoolingBlock(BaseComponent):
             ),
         )
         self._feed_forward = residual_wrapper(
-            SwiGLUMLP(
+            PackedSwiGLUMLP(
                 in_features=in_features,
                 config=config.swiglu_config,
             ),
@@ -155,7 +157,7 @@ class CrossAttentionPoolingBlock(BaseComponent):
             max_seqlen_kv,
             context=context,
         )
-        return self._apply_feed_forward(x, context=context)
+        return self._apply_feed_forward(x, cu_seqlens_q, context=context)
 
     def _apply_cross_attention(
         self,
@@ -171,25 +173,26 @@ class CrossAttentionPoolingBlock(BaseComponent):
         if self.using_context:
             return self.cross_attention(
                 x,
-                kv_sequence,
-                cu_seqlens_q,
-                cu_seqlens_kv,
-                max_seqlen_q,
-                max_seqlen_kv,
+                kv_sequence=kv_sequence,
+                cu_seqlens_kv=cu_seqlens_kv,
+                max_seqlen=max_seqlen_q,
+                max_seqlen_kv=max_seqlen_kv,
                 context=context,
+                cu_seqlens=cu_seqlens_q,
             )
         return self.cross_attention(
             x,
-            kv_sequence,
-            cu_seqlens_q,
-            cu_seqlens_kv,
-            max_seqlen_q,
-            max_seqlen_kv,
+            kv_sequence=kv_sequence,
+            cu_seqlens_kv=cu_seqlens_kv,
+            max_seqlen=max_seqlen_q,
+            max_seqlen_kv=max_seqlen_kv,
+            cu_seqlens=cu_seqlens_q,
         )
 
     def _apply_feed_forward(
         self,
         x: PackedTensor,
+        cu_seqlens_q: CulensTensor,
         context: PackedContextTensor | None = None,
     ) -> PackedTensor:
         """Helper to handle optional context."""
@@ -197,27 +200,33 @@ class CrossAttentionPoolingBlock(BaseComponent):
             return self._feed_forward(
                 x,
                 context=context,
+                cu_seqlens=cu_seqlens_q,
             )
         return self._feed_forward(
             x,
+            cu_seqlens=cu_seqlens_q,
         )
 
     @property
     def use_flash_attention(self) -> bool:
         """Whether flash attention is used in the cross-attention layer."""
-        return self.cross_attention.use_flash_attention
+        assert isinstance(self.cross_attention.wrapped_component, PackedCrossAttention)
+        return self.cross_attention.wrapped_component.use_flash_attention
 
     @use_flash_attention.setter
     def use_flash_attention(self, value: bool):
-        self.cross_attention.use_flash_attention = value
+        assert isinstance(self.cross_attention.wrapped_component, PackedCrossAttention)
+        self.cross_attention.wrapped_component.use_flash_attention = value
 
     @property
     def swiglu_backend(self) -> SwiGLUBackends:
-        return self._feed_forward.swiglu_backend
+        assert isinstance(self._feed_forward.wrapped_component, PackedSwiGLUMLP)
+        return self._feed_forward.wrapped_component.swiglu_backend
 
     @swiglu_backend.setter
     def swiglu_backend(self, backend: SwiGLUBackends) -> None:
-        self._feed_forward.swiglu_backend = backend
+        assert isinstance(self._feed_forward.wrapped_component, PackedSwiGLUMLP)
+        self._feed_forward.wrapped_component.swiglu_backend = backend
 
     @property
     @override

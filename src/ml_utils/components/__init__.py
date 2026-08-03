@@ -21,7 +21,13 @@ from .transformer import (
     TransformerEncoderBlockConfig,
     TransformerEncoderConfig,
 )
-from .wrapper import Residual, ResidualConfig, ResidualWithContext
+from .wrapper import (
+    PackedResidual,
+    PackedResidualWithContext,
+    Residual,
+    ResidualConfig,
+    ResidualWithContext,
+)
 
 __all__ = [
     "MLP",
@@ -41,6 +47,8 @@ __all__ = [
     "MLPContextConfig",
     "MixtureDensityConfig",
     "MixtureOfGaussians",
+    "PackedResidual",
+    "PackedResidualWithContext",
     "PackedSelfAttention",
     "Residual",
     "ResidualConfig",

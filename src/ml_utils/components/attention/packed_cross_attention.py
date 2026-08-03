@@ -4,7 +4,7 @@ from functools import partial
 from torch import nn
 from typing_extensions import override
 
-from ml_utils.components.base import BaseComponent
+from ml_utils.components.base import PackedBaseComponent
 from ml_utils.torch_utils.misc import is_increasing_sequence
 from ml_utils.torch_utils.types import (
     AllPackedQKVTypes,
@@ -27,7 +27,7 @@ from .attention_config import CrossAttentionConfig
 from .qk_norm import QKNorm
 
 
-class PackedCrossAttention(BaseComponent):
+class PackedCrossAttention(PackedBaseComponent):
     def __init__(
         self,
         in_features: int,
@@ -116,16 +116,17 @@ class PackedCrossAttention(BaseComponent):
 
         self._out_proj = nn.Linear(in_features, in_features)
 
+    @override
     def forward(
         self,
-        q_sequence: PackedTensor,
+        x: PackedTensor,
+        cu_seqlens: CulensTensor,
         kv_sequence: PackedTensor,
-        cu_seqlens_q: CulensTensor,
         cu_seqlens_kv: CulensTensor,
-        max_seqlen_q: int | None = None,
+        max_seqlen: int | None = None,
         max_seqlen_kv: int | None = None,
     ):
-        assert is_increasing_sequence(cu_seqlens_q), "cu_seqlens_q must be increasing"
+        assert is_increasing_sequence(cu_seqlens), "cu_seqlens must be increasing"
         assert is_increasing_sequence(cu_seqlens_kv), "cu_seqlens_kv must be increasing"
 
         flash_attention_kwargs = (
@@ -133,7 +134,7 @@ class PackedCrossAttention(BaseComponent):
             if self.training
             else self._eval_flash_attention_kwargs
         )
-        q_embedded = self._q_proj(q_sequence)
+        q_embedded = self._q_proj(x)
         kv_embedded = self._kv_proj(kv_sequence)
 
         qkv = self._maybe_apply_qknorm(
@@ -143,9 +144,9 @@ class PackedCrossAttention(BaseComponent):
 
         attn_out = self._attention_function(
             qkv=qkv,
-            cu_seqlens_q=cu_seqlens_q,
+            cu_seqlens_q=cu_seqlens,
             cu_seqlens_k=cu_seqlens_kv,
-            max_seqlen_q=max_seqlen_q,
+            max_seqlen_q=max_seqlen,
             max_seqlen_k=max_seqlen_kv,
             flash_attn_kwargs=flash_attention_kwargs,
         )

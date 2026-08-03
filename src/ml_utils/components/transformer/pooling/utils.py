@@ -91,7 +91,6 @@ def _default_residual_config_pooling_factory(
     norm_eps: float = 1e-5,
     use_layer_scale: bool = False,  # Default no layer scale in pooling
     drop_path_rate: float = 0.0,
-    input_format: Literal["packed", "unpacked"] = "packed",
     dropout_rate: float = 0.0,
 ) -> ResidualConfig:
     return ResidualConfig(
@@ -99,6 +98,5 @@ def _default_residual_config_pooling_factory(
         norm_eps=norm_eps,
         use_layer_scale=use_layer_scale,
         drop_path_rate=drop_path_rate,
-        input_format=input_format,
         dropout_rate=dropout_rate,
     )

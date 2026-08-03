@@ -8,8 +8,12 @@ from typing_extensions import override
 
 from ml_utils.components.attention import PackedSelfAttention, SelfAttentionConfig
 from ml_utils.components.base import BaseComponent
-from ml_utils.components.swiglu import SwiGLUBackends, SwiGLUMLP, SwiGLUMLPConfig
-from ml_utils.components.wrapper import Residual, ResidualConfig, ResidualWithContext
+from ml_utils.components.swiglu import PackedSwiGLUMLP, SwiGLUBackends, SwiGLUMLPConfig
+from ml_utils.components.wrapper import (
+    PackedResidual,
+    PackedResidualWithContext,
+    ResidualConfig,
+)
 from ml_utils.torch_utils.types import CulensTensor, PackedTensor
 from ml_utils.utils import exists
 
@@ -75,12 +79,12 @@ class TransformerEncoderBlock(BaseComponent):
         self._context_dim = context_dim
         residual_wrapper = (
             partial(
-                ResidualWithContext,
+                PackedResidualWithContext,
                 context_dim=context_dim,
                 config=config.residual_config,
             )
             if context_dim
-            else partial(Residual, config=config.residual_config)
+            else partial(PackedResidual, config=config.residual_config)
         )
 
         self.attention = residual_wrapper(
@@ -89,7 +93,7 @@ class TransformerEncoderBlock(BaseComponent):
             ),
         )
         self._feed_forward = residual_wrapper(
-            SwiGLUMLP(
+            PackedSwiGLUMLP(
                 in_features=in_features,
                 config=self._config.swiglu_config,
             ),
@@ -130,8 +134,8 @@ class TransformerEncoderBlock(BaseComponent):
 
         # If not using context, proceed with standard attention and feed-forward
         if not self.using_context:
-            x = self.attention(x, cu_seqlens, max_seqlen)
-            return self._feed_forward(x)
+            x = self.attention(x, cu_seqlens=cu_seqlens, max_seqlen=max_seqlen)
+            return self._feed_forward(x, cu_seqlens=cu_seqlens)
 
         # Validate provided context
         assert exists(context), "Context must be provided when context_dim > 0"
@@ -145,25 +149,31 @@ class TransformerEncoderBlock(BaseComponent):
         if len(context) == len(cu_seqlens) - 1:
             context = th.repeat_interleave(context, th.diff(cu_seqlens), dim=0)
 
-        x = self.attention(x, cu_seqlens, max_seqlen, context=context)
-        return self._feed_forward(x, context=context)
+        x = self.attention(
+            x, cu_seqlens=cu_seqlens, max_seqlen=max_seqlen, context=context
+        )
+        return self._feed_forward(x, context=context, cu_seqlens=cu_seqlens)
 
     @property
     def use_flash_attention(self) -> bool:
         """Whether flash attention is used in the self-attention layer."""
-        return self.attention.use_flash_attention
+        assert isinstance(self.attention.wrapped_component, PackedSelfAttention)
+        return self.attention.wrapped_component.use_flash_attention
 
     @use_flash_attention.setter
     def use_flash_attention(self, value: bool):
-        self.attention.use_flash_attention = value
+        assert isinstance(self.attention.wrapped_component, PackedSelfAttention)
+        self.attention.wrapped_component.use_flash_attention = value
 
     @property
     def swiglu_backend(self) -> SwiGLUBackends:
-        return self._feed_forward.swiglu_backend
+        assert isinstance(self._feed_forward.wrapped_component, PackedSwiGLUMLP)
+        return self._feed_forward.wrapped_component.swiglu_backend
 
     @swiglu_backend.setter
     def swiglu_backend(self, backend: SwiGLUBackends) -> None:
-        self._feed_forward.swiglu_backend = backend
+        assert isinstance(self._feed_forward.wrapped_component, PackedSwiGLUMLP)
+        self._feed_forward.wrapped_component.swiglu_backend = backend
 
     @property
     @override

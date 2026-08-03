@@ -86,19 +86,23 @@ class BiasTransformerEncoderBlock(BaseComponent):
 
     @property
     def attention_bias_mode(self) -> AttentionBiasMode:
-        return self._attention.attention_bias_mode
+        assert isinstance(self._attention.wrapped_component, SelfAttentionBias)
+        return self._attention.wrapped_component.attention_bias_mode
 
     @attention_bias_mode.setter
     def attention_bias_mode(self, mode: AttentionBiasMode) -> None:
-        self._attention.attention_bias_mode = mode
+        assert isinstance(self._attention.wrapped_component, SelfAttentionBias)
+        self._attention.wrapped_component.attention_bias_mode = mode
 
     @property
     def swiglu_backend(self) -> SwiGLUBackends:
-        return self._feed_forward.swiglu_backend
+        assert isinstance(self._feed_forward.wrapped_component, SwiGLUMLP)
+        return self._feed_forward.wrapped_component.swiglu_backend
 
     @swiglu_backend.setter
     def swiglu_backend(self, backend: SwiGLUBackends) -> None:
-        self._feed_forward.swiglu_backend = backend
+        assert isinstance(self._feed_forward.wrapped_component, SwiGLUMLP)
+        self._feed_forward.wrapped_component.swiglu_backend = backend
 
     @property
     @override
