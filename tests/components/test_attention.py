@@ -220,11 +220,11 @@ def test_packed_cross_attention_renamed_signature_forward_shape():
     attn = PackedCrossAttention(
         in_features=dim,
         config=CrossAttentionConfig(nheads=2, use_flash_attention=False),
-    )
-    cu_seqlens = th.tensor([0, 2, 5], dtype=th.int32)
-    cu_seqlens_kv = th.tensor([0, 3, 7], dtype=th.int32)
-    x = th.randn(5, dim)
-    kv_sequence = th.randn(7, dim)
+    ).to(DEVICE)
+    cu_seqlens = th.tensor([0, 2, 5], dtype=th.int32, device=DEVICE)
+    cu_seqlens_kv = th.tensor([0, 3, 7], dtype=th.int32, device=DEVICE)
+    x = th.randn(5, dim, device=DEVICE)
+    kv_sequence = th.randn(7, dim, device=DEVICE)
 
     out = attn(
         x, cu_seqlens, kv_sequence, cu_seqlens_kv, max_seqlen=None, max_seqlen_kv=None
@@ -243,11 +243,11 @@ def test_packed_cross_attention_keyword_call_matches_positional_call():
     attn = PackedCrossAttention(
         in_features=dim,
         config=CrossAttentionConfig(nheads=2, use_flash_attention=False),
-    )
-    cu_seqlens = th.tensor([0, 2, 5], dtype=th.int32)
-    cu_seqlens_kv = th.tensor([0, 3, 7], dtype=th.int32)
-    x = th.randn(5, dim)
-    kv_sequence = th.randn(7, dim)
+    ).to(DEVICE)
+    cu_seqlens = th.tensor([0, 2, 5], dtype=th.int32, device=DEVICE)
+    cu_seqlens_kv = th.tensor([0, 3, 7], dtype=th.int32, device=DEVICE)
+    x = th.randn(5, dim, device=DEVICE)
+    kv_sequence = th.randn(7, dim, device=DEVICE)
 
     out_positional = attn(x, cu_seqlens, kv_sequence, cu_seqlens_kv)
     out_keyword = attn(

@@ -398,7 +398,7 @@ def test_transformer_encoder_block_drop_path_and_layer_scale_smoke():
     use_flash_attention/swiglu_backend getters/setters must still work.
     """
     device = th.device("cuda")
-    dim = 32
+    dim = 64  # nheads=4 -> head_dim=16, the library's minimum
     config = TransformerEncoderBlockConfig(
         attention_config=SelfAttentionConfig(nheads=4),
         residual_config=ResidualConfig(
@@ -422,7 +422,7 @@ def test_transformer_encoder_block_drop_path_and_layer_scale_smoke():
 @pytest.mark.skipif(not th.cuda.is_available(), reason="requires cuda")
 def test_transformer_decoder_block_drop_path_and_layer_scale_smoke():
     device = th.device("cuda")
-    dim = 32
+    dim = 64  # nheads=4 -> head_dim=16, the library's minimum
     config = TransformerDecoderBlockConfig(
         self_attention_config=SelfAttentionConfig(nheads=4),
         cross_attention_config=CrossAttentionConfig(nheads=4),
@@ -449,7 +449,7 @@ def test_transformer_decoder_block_drop_path_and_layer_scale_smoke():
 @pytest.mark.skipif(not th.cuda.is_available(), reason="requires cuda")
 def test_cross_attention_pooling_block_drop_path_and_layer_scale_smoke():
     device = th.device("cuda")
-    dim = 32
+    dim = 64  # nheads=4 -> head_dim=16, the library's minimum
     config = CrossAttentionPoolingBlockConfig(
         cross_attention_config=CrossAttentionConfig(nheads=4),
         residual_config=ResidualConfig(
