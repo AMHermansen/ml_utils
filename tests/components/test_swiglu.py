@@ -16,14 +16,12 @@ def _select_tolerances(dtype):
         # bfloat16 has huge dynamic range but very low precision (7 mantissa bits)
         tolerances = {
             "l1_tol": 1e-1,
-            "rms_tol": 1e-1,
             "rel_rms_tol": 1e-1,
             "cos_tol": 1e-2,
         }
     elif dtype == th.float16:
         tolerances = {
             "l1_tol": 5e-2,
-            "rms_tol": 5e-2,
             "rel_rms_tol": 5e-2,
             "cos_tol": 1e-2,
         }
@@ -33,26 +31,40 @@ def _select_tolerances(dtype):
 
 
 def _compute_close_metrics(x, y):
+    # Both error metrics below are normalised by the tensor's own scale
+    # (`denom`), matching `cos_sim`'s scale-invariance - a fixed *absolute*
+    # tolerance is well-conditioned only for a narrow range of output
+    # magnitudes, but this test's inputs span many orders of magnitude (from
+    # near-zero degenerate draws up to O(10) after swish/silu), so an
+    # unnormalised metric is either too loose to catch real divergence at
+    # small scale or too tight to tolerate a single dtype ULP at large scale
+    # (e.g. bf16 at magnitude 18 has a ULP of 0.125 - larger than a 0.1
+    # absolute tolerance, with no bearing on correctness).
     diff = x - y
-    l1 = diff.abs().mean()
-    rms = (diff.pow(2).mean()).sqrt()
     denom = (x.pow(2).mean()).sqrt() + 1e-8
-    rel_rms = rms / denom
+    l1 = diff.abs().mean() / denom
+    rel_rms = (diff.pow(2).mean()).sqrt() / denom
     cos_sim = (x * y).sum() / (x.norm() * y.norm() + 1e-8)
-    return cos_sim, l1, rel_rms, rms
+    return cos_sim, l1, rel_rms
 
 
-def _assert_close_metrics(
-    x, y, l1_tol=5e-2, rms_tol=5e-2, rel_rms_tol=5e-2, cos_tol=1e-2
-):
+def _assert_close_metrics(x, y, l1_tol=5e-2, rel_rms_tol=5e-2, cos_tol=1e-2):
     x = x.detach().float().reshape(-1)
     y = y.detach().float().reshape(-1)
-    cos_sim, l1, rel_rms, rms = _compute_close_metrics(x, y)
-    if x.norm() < 1e-6 or y.norm() < 1e-6:
-        cos_sim = 1  # avoid instability around 0
+    cos_sim, l1, rel_rms = _compute_close_metrics(x, y)
+    # Cosine similarity is scale-invariant, so it's numerically meaningless once
+    # values are near/below float16's subnormal boundary (2**-14 ~= 6.1e-5):
+    # independently-rounded implementations can then differ by O(1) relative
+    # error purely from subnormal rounding, with no bearing on correctness. Use
+    # RMS (not `.norm()`) so this is size-invariant - `.norm()` scales with
+    # sqrt(numel), so a fixed threshold on it doesn't generalize across the
+    # wide range of tensor shapes this test draws.
+    x_rms = x.pow(2).mean().sqrt()
+    y_rms = y.pow(2).mean().sqrt()
+    if x_rms < 1e-4 or y_rms < 1e-4:
+        cos_sim = 1  # avoid instability from float16 subnormal-range rounding noise
 
     assert l1 < l1_tol, f"L1 too large: {l1}"
-    assert rms < rms_tol, f"RMS too large: {rms}"
     assert rel_rms < rel_rms_tol, f"Rel RMS too large: {rel_rms}"
     assert cos_sim > (1 - cos_tol), f"Cosine similarity too low: {cos_sim}"
 
