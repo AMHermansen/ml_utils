@@ -363,7 +363,8 @@ class _ContextConditionedResidualMixer(ResidualMixer[th.Tensor], ABC):
         x: jt.Float[th.Tensor, "*batches dim"],
         context: th.Tensor | None,
     ) -> tuple[
-        jt.Float[th.Tensor, "*batches dim"], jt.Float[th.Tensor, "*batches dim"]
+        jt.Float[th.Tensor, "*batches dim"],
+        jt.Float[th.Tensor, "*batches dim"] | float,
     ]:
         """Computes the adaptively-normalised value and gate from context.
 
@@ -373,15 +374,20 @@ class _ContextConditionedResidualMixer(ResidualMixer[th.Tensor], ABC):
 
         Returns:
             A tuple `(tmp, gate)`: the adaptively-normalised value to feed to the
-            wrapped component, and the gate to multiply its output by.
+            wrapped component, and the gate to multiply its output by. `gate` is
+            `1.0` (a no-op) when `has_layer_scale` is False, since
+            `layer_scale_gate` is then an `nn.Identity` with no notion of a
+            learned per-context gate to apply.
         """
         assert context is not None, f"{self} initialised with ctxt_dim but none given!"
-        assert isinstance(self.layer_scale_gate, nn.Linear)
         context = nn.functional.silu(context)
         scale = append_dimensions(self.scale(context), x.dim(), dim=1)
         shift = append_dimensions(self.shift(context), x.dim(), dim=1)
-        gate = append_dimensions(self.layer_scale_gate(context), x.dim(), dim=1)
         tmp = self.norm(x) * (scale + 1) + shift
+        if not self.has_layer_scale:
+            return tmp, 1.0
+        assert isinstance(self.layer_scale_gate, nn.Linear)
+        gate = append_dimensions(self.layer_scale_gate(context), x.dim(), dim=1)
         return tmp, gate
 
 
