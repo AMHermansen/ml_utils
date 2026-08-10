@@ -285,6 +285,52 @@ def remove_last_tokens_from_packed_tensor(
     return new_packed_tensor, new_cu_seqlens
 
 
+def select_packed_sequences(
+    sequence_mask: jt.Bool[th.Tensor, " batch_size"],
+    cu_seqlens: CulensTensor,
+    *tensors: GeneralPackedTensor,
+) -> tuple[CulensTensor, tuple[GeneralPackedTensor, ...]]:
+    """Selects a subset of whole sequences from a packed representation.
+
+    Unlike `pack_tensors`/`get_masked_cu_seqlens` (which mask individual *items*
+    within sequences, keeping every sequence's slot even if it becomes empty), this
+    drops entire sequences that `sequence_mask` marks `False` - the resulting
+    `cu_seqlens` has `sequence_mask.sum() + 1` entries, not `len(cu_seqlens)`. Use
+    this when a whole sequence should be skipped upstream of an encoder (e.g. so no
+    compute is wasted on sequences that will be discarded downstream), rather than
+    encoded as a degenerate empty entry.
+
+    Args:
+        sequence_mask: Boolean mask over sequences. Shape (batch_size,), where
+            `batch_size == len(cu_seqlens) - 1`.
+        cu_seqlens: Cumulative sequence lengths. Shape (batch_size + 1,).
+        *tensors: Packed tensors to select from. Each of shape
+            (total_len, *feature_dims).
+
+    Returns:
+        tuple[CulensTensor, tuple[GeneralPackedTensor, ...]]:
+            New cumulative sequence lengths for the selected sequences, shape
+                (sequence_mask.sum() + 1,).
+            The selected packed tensors, one per input tensor.
+
+    Raises:
+        ValueError: If `sequence_mask`'s length does not match the number of
+            sequences described by `cu_seqlens`.
+    """
+    if len(sequence_mask) != len(cu_seqlens) - 1:
+        raise ValueError(
+            f"sequence_mask must have length {len(cu_seqlens) - 1} "
+            f"(len(cu_seqlens) - 1), but got {len(sequence_mask)}."
+        )
+    item_mask, unpacked_tensors = unpack_tensors(cu_seqlens, *tensors)
+    selected_item_mask = item_mask[sequence_mask]
+    selected_tensors = tuple(tensor[sequence_mask] for tensor in unpacked_tensors)
+    new_cu_seqlens, selected_packed_tensors = pack_tensors(
+        selected_item_mask, *selected_tensors
+    )
+    return new_cu_seqlens, selected_packed_tensors
+
+
 def get_packed_position_ids(
     cu_seqlens: CulensTensor,
 ) -> jt.Int[th.Tensor, " total_seqlen"]:

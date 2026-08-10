@@ -6,6 +6,7 @@ from ml_utils.torch_utils.packing import (
     get_packed_permutation,
     get_packed_position_ids,
     remove_last_tokens_from_packed_tensor,
+    select_packed_sequences,
 )
 from tests.helpers import seq_lens_and_cu_seqlens
 
@@ -100,3 +101,74 @@ def test_remove_last_tokens_raises_when_too_many():
         raise AssertionError("expected ValueError for emptied segment")
     except ValueError:
         pass
+
+
+# select_packed_sequences -----------------------------------------------------
+
+
+def test_select_packed_sequences_deterministic():
+    cu = th.tensor([0, 3, 5, 6], dtype=th.int32)  # segments of length 3, 2, 1
+    packed = th.tensor([[1.0], [2.0], [3.0], [4.0], [5.0], [6.0]])
+    mask = th.tensor([True, False, True])  # keep segment 0 and 2, drop segment 1
+
+    new_cu, (selected,) = select_packed_sequences(mask, cu, packed)
+
+    assert th.equal(new_cu, th.tensor([0, 3, 4], dtype=th.int32))
+    assert th.equal(selected, th.tensor([[1.0], [2.0], [3.0], [6.0]]))
+
+
+def test_select_packed_sequences_all_true_is_identity():
+    cu = th.tensor([0, 2, 5], dtype=th.int32)
+    packed = th.arange(5).float().unsqueeze(-1)
+    mask = th.ones(2, dtype=th.bool)
+
+    new_cu, (selected,) = select_packed_sequences(mask, cu, packed)
+
+    assert th.equal(new_cu, cu)
+    assert th.equal(selected, packed)
+
+
+def test_select_packed_sequences_all_false_is_empty():
+    cu = th.tensor([0, 2, 5], dtype=th.int32)
+    packed = th.arange(5).float().unsqueeze(-1)
+    mask = th.zeros(2, dtype=th.bool)
+
+    new_cu, (selected,) = select_packed_sequences(mask, cu, packed)
+
+    assert th.equal(new_cu, th.tensor([0], dtype=th.int32))
+    assert selected.shape == (0, 1)
+
+
+def test_select_packed_sequences_raises_on_mismatched_mask_length():
+    cu = th.tensor([0, 2, 5], dtype=th.int32)
+    packed = th.arange(5).float().unsqueeze(-1)
+    mask = th.ones(3, dtype=th.bool)  # cu describes only 2 sequences
+
+    try:
+        select_packed_sequences(mask, cu, packed)
+        raise AssertionError("expected ValueError for mismatched mask length")
+    except ValueError:
+        pass
+
+
+@given(cu=cu_seqlens())
+def test_select_packed_sequences_matches_manual_concatenation(cu):
+    batch_size = len(cu) - 1
+    total = int(cu[-1].item())
+    packed = th.arange(total).float().unsqueeze(-1)
+    generator = th.Generator().manual_seed(0)
+    mask = th.rand(batch_size, generator=generator) < 0.5
+
+    new_cu, (selected,) = select_packed_sequences(mask, cu, packed)
+
+    kept_lengths = th.diff(cu)[mask]
+    expected_cu = th.cat([th.zeros(1, dtype=cu.dtype), kept_lengths.cumsum(0)])
+    assert th.equal(new_cu, expected_cu)
+    expected = th.cat([
+        packed[start:end]
+        for keep, start, end in zip(
+            mask.tolist(), cu[:-1].tolist(), cu[1:].tolist(), strict=True
+        )
+        if keep
+    ])
+    assert th.equal(selected, expected)

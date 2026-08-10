@@ -16,6 +16,7 @@ from .packing import (
     prepend_tokens_to_packed_tensor,
     remove_last_tokens_from_packed_tensor,
     remove_tokens_from_packed_tensor,
+    select_packed_sequences,
     unpack_tensor,
     unpack_tensors,
 )
@@ -36,6 +37,7 @@ __all__ = [
     "prepend_tokens_to_packed_tensor",
     "remove_last_tokens_from_packed_tensor",
     "remove_tokens_from_packed_tensor",
+    "select_packed_sequences",
     "unpack_tensor",
     "unpack_tensors",
 ]
