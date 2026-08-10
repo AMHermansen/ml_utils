@@ -76,6 +76,8 @@ def torch_flash_attention_interface(
             "Torch implementation does not support causal and window size. "
             "Instead set not causal, and choose window manually."
         )
+    # TODO(Andreas): known bug - varlen_attn has no CPU kernel in this PyTorch
+    # version, so this "fallback" only actually works on CUDA tensors.
     return varlen_attn(
         *convert_qkv_to_tuple(qkv),
         cu_seqlens_q,
