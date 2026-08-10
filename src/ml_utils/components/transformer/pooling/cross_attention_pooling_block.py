@@ -89,10 +89,15 @@ class CrossAttentionPoolingBlock(BaseComponent):
             if context_dim
             else partial(PackedResidual, config=config.residual_config)
         )
-        residual_wrapper_no_layer_scale = partial(
-            PackedResidualWithContext,
-            context_dim=context_dim,
-            config=replace(config.residual_config, use_layer_scale=False),
+        no_layer_scale_config = replace(config.residual_config, use_layer_scale=False)
+        residual_wrapper_no_layer_scale = (
+            partial(
+                PackedResidualWithContext,
+                context_dim=context_dim,
+                config=no_layer_scale_config,
+            )
+            if context_dim
+            else partial(PackedResidual, config=no_layer_scale_config)
         )
 
         self.cross_attention = residual_wrapper_no_layer_scale(
