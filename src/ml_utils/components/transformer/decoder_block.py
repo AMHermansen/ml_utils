@@ -40,11 +40,10 @@ class TransformerDecoderBlockConfig:
             layer. See `CrossAttentionConfig` for details.
         residual_config: Configuration for the residual connections.
             See `ResidualConfig` for details.
-        swiglu_mode: Activation function to use in the SwiGLU MLP.
-            Options are "swish", "mp", "gelu", and "silu". See `SwiGLUMLP` for details.
-        swiglu_upscale_factor: Factor to upscale the hidden dimension
-            in the SwiGLU MLP. Default is 2.0.
-
+        swiglu_config:Configuration for the swiglu MLP.
+            See `SwiGLUMLPConfig` for details.
+        do_self_attention_before_cross_attention: Whether to perform self-attention
+            before cross-attention. If False, cross-attention is performed first.
     """
 
     self_attention_config: SelfAttentionConfig = field(
