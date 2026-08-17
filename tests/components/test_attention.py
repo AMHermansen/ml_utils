@@ -186,9 +186,8 @@ def test_use_flash_attention_setter_toggles(nheads_dim):
 
 
 def test_packed_cross_attention_signature_binds_consistently():
-    """Guards the cu_seqlens_q->cu_seqlens / max_seqlen_q->max_seqlen rename and
-    the kv_sequence reorder, without needing CUDA - checks the exact parameter
-    order directly rather than relying on a computed result.
+    """Checks `PackedCrossAttention.forward`'s exact parameter order directly,
+    without needing CUDA, rather than relying on a computed result.
     """
     params = list(inspect.signature(PackedCrossAttention.forward).parameters)
     assert params == [
@@ -212,9 +211,9 @@ def test_packed_cross_attention_is_a_packed_base_component():
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="requires cuda")
 def test_packed_cross_attention_renamed_signature_forward_shape():
-    """Guards the cu_seqlens_q->cu_seqlens / max_seqlen_q->max_seqlen rename and
-    reorder (kv_sequence now after cu_seqlens): calling with the new signature
-    produces the expected output shape.
+    """Calling `PackedCrossAttention` with its current parameter order (`x,
+    cu_seqlens, kv_sequence, cu_seqlens_kv, ...`) produces the expected output
+    shape.
     """
     dim = 32
     attn = PackedCrossAttention(
@@ -235,8 +234,8 @@ def test_packed_cross_attention_renamed_signature_forward_shape():
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="requires cuda")
 def test_packed_cross_attention_keyword_call_matches_positional_call():
-    """Confirms the renamed params bind correctly whether called positionally or
-    by keyword - guards against a silent parameter-order mistake in the rename.
+    """Confirms `PackedCrossAttention`'s parameters bind correctly whether
+    called positionally or by keyword.
     """
     th.manual_seed(0)
     dim = 32

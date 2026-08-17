@@ -347,10 +347,7 @@ def add_wandb_and_csv_logger_command(
     Registers both loggers as a Lightning logger list (``trainer.logger``
     accepts an ``Iterable[Logger]``), so each is constructed independently -
     its own run id/version - exactly as if used standalone. This is the
-    recommended replacement for the deprecated
-    ``add_wandb_csv_logger_command``, which built a single combined logger
-    class that could cause WandB's console-log capture to attach to the wrong
-    run.
+    recommended replacement for the deprecated ``add_wandb_csv_logger_command``.
 
     Args:
         project: The name of the Weights & Biases project.

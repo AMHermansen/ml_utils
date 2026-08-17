@@ -66,7 +66,8 @@ def convert_qkv_to_tuple(
     """Utility to convert qkv to tuple of tensor layout.
 
     Currently flash-attn-4 only accepts the non-packed layout for flash-attn.
-    This function converts the previously accepted layouts into tuple of tensors layout.
+    This function converts `qkv` from any of the accepted input formats into that
+    layout.
 
     Args:
         qkv: The Query, Key, and Value tensors in any of the accepted formats.

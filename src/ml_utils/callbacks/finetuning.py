@@ -93,10 +93,10 @@ class CatchupToLR(BaseFinetuning):
     def on_train_batch_end(
         self, trainer, pl_module, _outputs, _batch, _batch_idx
     ) -> None:
-        """Update the earning rate of the group after each batch pass.
+        """Update the learning rate of the group after each batch pass.
 
-        Same function as the partents old 'on_train_epoch_start' and also using global
-        step instead of epoch.
+        Serves the same purpose as the parent's `on_train_epoch_start` hook, but
+        keyed on the global step rather than the epoch.
         """
         for opt_idx, optimizer in enumerate(trainer.optimizers):
             num_param_groups = len(optimizer.param_groups)

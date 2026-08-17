@@ -136,8 +136,8 @@ def test_residual_with_context_forward_shape(shape, context_dim, data):
 
 
 def test_residual_layer_scale_does_not_skip_dropout(monkeypatch):
-    """Regression test for the early-return bug: with `use_layer_scale=True`,
-    dropout must still run instead of being skipped entirely.
+    """With `use_layer_scale=True`, dropout must still run instead of being
+    skipped entirely.
     """
     calls = []
 
@@ -239,11 +239,10 @@ def test_packed_residual_with_context_is_a_packed_base_component():
 
 
 def test_packed_residual_positional_and_keyword_cu_seqlens_call_match():
-    """The actual LSP fix, verified directly: `PackedResidual.forward` genuinely
-    accepts `cu_seqlens` as a required, second positional parameter, exactly like
-    `PackedBaseComponent` promises - calling positionally (per the contract) and by
-    keyword must both work and produce the same result, both reaching the wrapped
-    component's `cu_seqlens`.
+    """`PackedResidual.forward` accepts `cu_seqlens` as a required, second
+    positional parameter, matching the `PackedBaseComponent` contract - calling
+    positionally and by keyword must both work and produce the same result,
+    both reaching the wrapped component's `cu_seqlens`.
     """
     dim = 8
     cu_seqlens = th.tensor([0, 2, 5], dtype=th.int32)
@@ -263,7 +262,7 @@ def test_packed_residual_positional_and_keyword_cu_seqlens_call_match():
 def test_packed_residual_drop_path_fires(monkeypatch):
     """With `use_layer_scale=True` and stochastic depth forced to drop every
     sample, the branch is fully suppressed and output equals the residual input
-    exactly - only reachable once the early-return bug is fixed.
+    exactly.
     """
 
     def fake_get_drop_sample(_keep_prob, batch_size, device, dtype):
@@ -349,8 +348,7 @@ def test_packed_adapter_undeclared_attribute_raises_normally():
 def test_bias_transformer_encoder_block_only_constructs_plain_residual():
     """`BiasTransformerEncoderBlock` operates on batched/masked tensors, so its
     residual wrappers must be plain (unpacked) `Residual`, never `PackedResidual` -
-    this is now structurally guaranteed by which class is constructed, rather than
-    an `input_format` config value that could default incorrectly.
+    guaranteed structurally by which class is constructed.
     """
     config = BiasTransformerEncoderBlockConfig(
         attention_config=BiasAttentionConfig(
@@ -369,8 +367,8 @@ def test_bias_transformer_encoder_block_only_constructs_plain_residual():
     out = block(x, bias)
     assert out.shape == x.shape
 
-    # attention_bias_mode/swiglu_backend properties still reach the real
-    # wrapped components post-Wrapper-magic-removal.
+    # attention_bias_mode/swiglu_backend properties reach the real wrapped
+    # components through Wrapper's attribute delegation.
     assert block.attention_bias_mode == "math"
     block.swiglu_backend = "math"
     assert block.swiglu_backend == "math"

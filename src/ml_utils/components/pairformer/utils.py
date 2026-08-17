@@ -117,9 +117,8 @@ class PairFormerBlockConfig:
         norm_type: Type of normalization to use. Options are "layer", "rms", or None.
             This defines the norm layers to using before MLPs and Single attention.
         dropout_probability: Dropout probability to apply after each operation.
-        compile_modules: Generally not encouraged. Performance tests seems to indicate
-            better performance using custom triton kernels. This is the preferred way
-            to compile the pairformer block, if you absolutely must.
+        compile_modules: Deprecated, no longer used - setting this raises a
+            `DeprecationWarning`. Compile the entire model externally instead.
     """
 
     triangle_multiplication_config: TriangleMultiplicationConfig = field(
