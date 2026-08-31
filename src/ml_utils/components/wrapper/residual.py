@@ -87,24 +87,10 @@ class ResidualMixer(Wrapper, ABC, Generic[StateT]):
 
     Subclasses own everything about how the wrapped component's output is combined
     back into the residual state `x` (normalisation, layer-scale, dropout,
-    drop-path, and the combination itself). This is the extension point for
-    alternative residual mechanisms beyond plain addition - e.g. Hyper-Connections /
-    Manifold-Constrained Hyper-Connections (mHC), which operate on a wider
-    multi-stream state instead of a single tensor. `ResidualMixer` is generic over
-    that state type (`StateT`) so such a mixer could implement this same base
-    without touching it; today `Residual`/`PackedResidual`/`ResidualWithContext`/
-    `PackedResidualWithContext` are the only concrete subclasses and all use
-    `StateT = th.Tensor` - the packed-vs-unpacked shape distinction is already
-    fully carried by which concrete class is used and each `forward()`'s own
-    jaxtyping-annotated parameter, not by this generic parameter, so it stays at
-    its natural bound rather than being narrowed to a specific packed/unpacked
-    shape alias.
+    drop-path, and the combination itself).
 
-    `ResidualMixer` itself is deliberately *not* a `PackedBaseComponent` - it wraps
-    both genuinely packed and genuinely unpacked components, and a base class
-    cannot honestly promise a required, second-positional `cu_seqlens` while also
-    serving unpacked wrapping. `PackedResidual`/`PackedResidualWithContext` are the
-    ones that add that promise, since they only ever wrap `PackedBaseComponent`s.
+    `ResidualMixer` itself is deliberately *not* a `PackedBaseComponent`. It wraps
+    both packed and unpacked components.
     """
 
     dropout_rate: float
@@ -115,12 +101,7 @@ class ResidualMixer(Wrapper, ABC, Generic[StateT]):
     def has_layer_scale(self) -> bool:
         """Whether layer scaling is applied.
 
-        How layer-scale is actually applied differs between concrete subclasses
-        (a plain learnable per-feature parameter for `Residual`/`PackedResidual`,
-        folded into the context-derived gate for the `*WithContext` family), so
-        each `forward()` applies its own layer-scale before calling `_combine` -
-        `_combine` itself only handles the part that's genuinely identical across
-        all four classes: dropout, drop-path, and the residual add.
+        How layer-scale is actually applied differs between concrete subclasses.
         """
 
     @abstractmethod
@@ -148,10 +129,8 @@ class ResidualMixer(Wrapper, ABC, Generic[StateT]):
     ) -> th.Tensor:
         """Applies dropout and stochastic depth, then the residual add.
 
-        Purely elementwise tensor logic - used by all four current concrete
-        residual mixers (packed and unpacked alike), since none of them have
-        adopted a wider, non-elementwise state yet. A future wider-state mixer
-        (e.g. Hyper-Connections) would not call this helper.
+        Purely elementwise tensor logic. Used by all four current concrete
+        residual mixers (packed and unpacked alike).
         """
         out = maybe_apply_dropout(out, self.dropout_rate, self.training)
         out = maybe_apply_stochastic_depth(
