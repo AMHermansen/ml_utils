@@ -5,8 +5,8 @@ import torch as th
 from torch import nn
 from typing_extensions import override
 
-from ml_utils.components.attention._backends import (
-    AttentionBiasMode,
+from ml_utils.components.attention import (
+    AttentionBiasModeEnum,
     select_bias_attention_function,
 )
 from ml_utils.components.base import BaseComponent
@@ -119,7 +119,7 @@ class TriangleAttention(BaseComponent):
         return self._bias_attention_mode
 
     @attention_bias_mode.setter
-    def attention_bias_mode(self, mode: AttentionBiasMode) -> None:
+    def attention_bias_mode(self, mode: AttentionBiasModeEnum) -> None:
         self._bias_attention_mode = mode
         self._bias_attention_function = select_bias_attention_function(mode)
 

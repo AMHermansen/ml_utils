@@ -109,7 +109,9 @@ class SelfAttentionBias(BaseComponent):
         return self._bias_attention_mode
 
     @attention_bias_mode.setter
-    def attention_bias_mode(self, mode: AttentionBiasMode) -> None:
+    def attention_bias_mode(
+        self, mode: AttentionBiasMode | AttentionBiasModeEnum
+    ) -> None:
         self._bias_attention_mode = mode
         self._bias_attention_function = select_bias_attention_function(
             self._bias_attention_mode

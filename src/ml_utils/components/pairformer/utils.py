@@ -101,7 +101,7 @@ class TriangleAttentionConfig:
 
     use_bias: bool = False
     num_heads: int = 4
-    bias_attention_mode: AttentionBiasMode = "triton"
+    bias_attention_mode: AttentionBiasModeEnum = AttentionBiasModeEnum.triton
 
 
 @dataclass

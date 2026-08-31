@@ -1,5 +1,5 @@
 from ._backends import (
-    AttentionBiasMode,
+    AttentionBiasModeEnum,
     FlashAttentionKWArgs,
     common_flash_attention_interface,
     select_bias_attention_function,
@@ -16,6 +16,7 @@ from .self_attention_bias import SelfAttentionBias
 
 __all__ = [
     "AttentionBiasMode",
+    "AttentionBiasModeEnum",
     "BiasAttentionConfig",
     "CrossAttentionConfig",
     "FlashAttentionKWArgs",
