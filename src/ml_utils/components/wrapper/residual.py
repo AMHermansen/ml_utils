@@ -305,6 +305,7 @@ class _ContextConditionedResidualMixer(ResidualMixer[th.Tensor], ABC):
         """Dimension of the context vector."""
         return self._context_dim
 
+    @override
     def reset_parameters(self) -> None:
         self.scale.weight.data.zero_()
         self.scale.bias.data.zero_()
