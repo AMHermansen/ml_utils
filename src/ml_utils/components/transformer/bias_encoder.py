@@ -4,7 +4,7 @@ import torch as th
 from torch import nn
 from typing_extensions import override
 
-from ml_utils.components.attention import AttentionBiasMode
+from ml_utils.components.attention import AttentionBiasModeEnum
 from ml_utils.components.base import BaseComponent
 from ml_utils.components.swiglu import SwiGLUBackends
 from ml_utils.torch_utils.types import BatchedMatrixTensor, BatchSequenceTensor
@@ -61,7 +61,7 @@ class BiasTransformerEncoder(BaseComponent):
         ])
 
     @property
-    def attention_bias_mode(self) -> AttentionBiasMode:
+    def attention_bias_mode(self) -> AttentionBiasModeEnum:
         assert all(
             layer.attention_bias_mode == self._layers[0].attention_bias_mode
             for layer in self._layers
@@ -69,7 +69,7 @@ class BiasTransformerEncoder(BaseComponent):
         return self._layers[0].attention_bias_mode
 
     @attention_bias_mode.setter
-    def attention_bias_mode(self, mode: AttentionBiasMode) -> None:
+    def attention_bias_mode(self, mode: AttentionBiasModeEnum) -> None:
         for layer in self._layers:
             layer.attention_bias_mode = mode
 
@@ -91,7 +91,7 @@ class BiasTransformerEncoder(BaseComponent):
             layer.swiglu_backend = backend  # type: ignore
 
     @attention_bias_mode.setter
-    def attention_bias_mode(self, mode: AttentionBiasMode) -> None:
+    def attention_bias_mode(self, mode: AttentionBiasModeEnum) -> None:
         self._attention.attention_bias_mode = mode
 
     @property

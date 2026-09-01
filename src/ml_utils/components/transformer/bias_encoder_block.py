@@ -6,7 +6,7 @@ from typing_extensions import override
 
 from ml_utils.components import SwiGLUMLP
 from ml_utils.components.attention import (
-    AttentionBiasMode,
+    AttentionBiasModeEnum,
     BiasAttentionConfig,
     SelfAttentionBias,
 )
@@ -85,12 +85,12 @@ class BiasTransformerEncoderBlock(BaseComponent):
         return self._feed_forward(x)
 
     @property
-    def attention_bias_mode(self) -> AttentionBiasMode:
+    def attention_bias_mode(self) -> AttentionBiasModeEnum:
         assert isinstance(self._attention.wrapped_component, SelfAttentionBias)
         return self._attention.wrapped_component.attention_bias_mode
 
     @attention_bias_mode.setter
-    def attention_bias_mode(self, mode: AttentionBiasMode) -> None:
+    def attention_bias_mode(self, mode: AttentionBiasModeEnum) -> None:
         assert isinstance(self._attention.wrapped_component, SelfAttentionBias)
         self._attention.wrapped_component.attention_bias_mode = mode
 

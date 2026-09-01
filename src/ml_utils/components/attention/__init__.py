@@ -15,7 +15,6 @@ from .packed_self_attention import PackedSelfAttention
 from .self_attention_bias import SelfAttentionBias
 
 __all__ = [
-    "AttentionBiasMode",
     "AttentionBiasModeEnum",
     "BiasAttentionConfig",
     "CrossAttentionConfig",

@@ -71,7 +71,7 @@ class TriangleAttention(BaseComponent):
         self._in_features = in_features
         self._config = config
 
-        self._bias_attention_mode: AttentionBiasMode = config.bias_attention_mode
+        self._bias_attention_mode: AttentionBiasModeEnum = config.bias_attention_mode
         self._bias_attention_function = select_bias_attention_function(
             self._bias_attention_mode
         )
@@ -114,7 +114,7 @@ class TriangleAttention(BaseComponent):
         return self._direction == "ending"
 
     @property
-    def attention_bias_mode(self) -> AttentionBiasMode:
+    def attention_bias_mode(self) -> AttentionBiasModeEnum:
         """Current attention bias backend."""
         return self._bias_attention_mode
 

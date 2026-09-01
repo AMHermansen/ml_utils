@@ -8,7 +8,7 @@ from torch import nn
 from typing_extensions import override
 
 from ml_utils.components.attention import (
-    AttentionBiasMode,
+    AttentionBiasModeEnum,
     select_bias_attention_function,
 )
 from ml_utils.components.base import BaseComponent
@@ -105,13 +105,11 @@ class SelfAttentionBias(BaseComponent):
         self._compute_out = partial(th.einsum, "b h i j, b h j d -> b i h d")
 
     @property
-    def attention_bias_mode(self) -> AttentionBiasMode:
+    def attention_bias_mode(self) -> AttentionBiasModeEnum:
         return self._bias_attention_mode
 
     @attention_bias_mode.setter
-    def attention_bias_mode(
-        self, mode: AttentionBiasMode | AttentionBiasModeEnum
-    ) -> None:
+    def attention_bias_mode(self, mode: AttentionBiasModeEnum) -> None:
         self._bias_attention_mode = mode
         self._bias_attention_function = select_bias_attention_function(
             self._bias_attention_mode

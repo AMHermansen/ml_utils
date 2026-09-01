@@ -3,7 +3,7 @@ import logging
 import torch as th
 from torch import nn
 
-from ml_utils.components.attention import AttentionBiasMode
+from ml_utils.components.attention import AttentionBiasModeEnum
 from ml_utils.components.swiglu import SwiGLUBackends
 from ml_utils.utils import default, exists
 
@@ -114,7 +114,7 @@ class PairFormer(nn.Module):
             block.swiglu_backend = swiglu_backend
 
     @property
-    def attention_bias_mode(self) -> AttentionBiasMode:
+    def attention_bias_mode(self) -> AttentionBiasModeEnum:
         if not all(
             block.attention_bias_mode == self._blocks[0].attention_bias_mode
             for block in self._blocks
@@ -123,6 +123,6 @@ class PairFormer(nn.Module):
         return self._blocks[0].attention_bias_mode
 
     @attention_bias_mode.setter
-    def attention_bias_mode(self, attention_bias_mode: AttentionBiasMode):
+    def attention_bias_mode(self, attention_bias_mode: AttentionBiasModeEnum):
         for block in self._blocks:
             block.attention_bias_mode = attention_bias_mode
