@@ -18,7 +18,6 @@ from ml_utils.torch_utils.types import (
 )
 from ml_utils.utils import default, exists
 
-from ._backends import AttentionBiasModeEnum
 from .attention_config import BiasAttentionConfig
 
 ScoreModSignature: TypeAlias = Callable[

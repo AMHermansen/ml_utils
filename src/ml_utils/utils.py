@@ -88,8 +88,7 @@ def maybe_subtract(a: Any, b: Any) -> Any:
         b: The second value.
 
     Returns:
-        The difference of a and b if both exist, otherwise returns the existing value
-        or None.
+        The difference of a and b if both exist, otherwise returns None.
     """
     if exists(a) and exists(b):
         return a - b
@@ -104,8 +103,7 @@ def maybe_multiply(a: Any, b: Any) -> Any:
         b: The second value.
 
     Returns:
-        The product of a and b if both exist, otherwise returns the existing value
-        or None.
+        The product of a and b if both exist, otherwise returns None.
     """
     if exists(a) and exists(b):
         return a * b

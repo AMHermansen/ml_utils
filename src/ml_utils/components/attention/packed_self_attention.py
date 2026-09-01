@@ -6,7 +6,7 @@ import torch as th
 from torch import nn
 from typing_extensions import override
 
-from ml_utils.components.base import BaseComponent
+from ml_utils.components.base import PackedBaseComponent
 from ml_utils.torch_utils.misc import is_increasing_sequence
 from ml_utils.torch_utils.types import (
     CulensTensor,
@@ -31,7 +31,7 @@ from .qk_norm import QKNorm
 from .qkv_linear import QKVLinear
 
 
-class PackedSelfAttention(BaseComponent):
+class PackedSelfAttention(PackedBaseComponent):
     """Multi-head self-attention layer for packed sequences.
 
     Args:

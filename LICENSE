@@ -37,6 +37,11 @@ from the following open-source projects:
    Source: [https://github.com/KellerJordan/Muon]
    License: MIT License
 
+3. jetssl-lite
+   Copyright (c) 2025 Matthew Leigh
+   Source: [https://github.com/https://github.com/mattcleigh/jetssl-lite]
+   License: MIT License
+
 Each third-party component retains its own copyright notice and license terms,
 as noted above. Full copies of the applicable third-party MIT license texts are included 
 in this distribution in the third_party_licenses/ folder.

@@ -20,6 +20,8 @@ class BiasTransformerEncoderConfig:
     """Configuration for a full Bias Transformer Encoder.
 
     Args:
+        num_layers: The number of layers in the encoder.
+        transformer_config: The configuration for the Bias Transformer Encoder.
 
     """
 

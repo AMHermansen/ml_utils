@@ -114,7 +114,7 @@ def convert_to_torch(
         if isinstance(x, th.Tensor):
             x = x.to(device=device)
             return x.to(dtype=dtype)
-        return th.tensor(x, device=device)
+        return th.tensor(x, device=device).to(dtype)
 
     return recurse_and_apply(data_collection, to_torch, (np.ndarray, th.Tensor))
 

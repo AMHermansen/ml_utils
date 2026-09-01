@@ -24,8 +24,6 @@ class QKVLinear(nn.Module):
 
     To have a cleaner attention interface, the swapping between split and merged
     projections is handled internally in this module.
-
-    Tests will have to be done, if possible performance of split qkv is reproducible.
     """
 
     def __init__(self, in_features: int, bias: bool = False, split_qkv: bool = False):

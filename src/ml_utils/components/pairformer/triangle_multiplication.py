@@ -10,15 +10,21 @@ from ml_utils.components.utils import instantiate_norm_layer
 from ml_utils.torch_utils.types import BatchedMatrixTensor
 from ml_utils.utils import default
 
-from .utils import TriangleMultiplicationConfig
+from .utils import Dropout, TriangleMultiplicationConfig
 
 
-def prepare_einsum_equation(direction: Literal["outgoing", "incoming"]):
+def prepare_einsum_equation(direction: Literal["outgoing", "incoming"]) -> str:
+    """Return the einsum equation for the given triangle direction.
+
+    Args:
+        direction: "outgoing" or "incoming".
+
+    Returns:
+        Einsum equation string.
+    """
     if direction == "outgoing":
         return "b i k c, b j k c -> b i j c"
-    if direction == "incoming":
-        return "b k i c, b k j c -> b i j c"
-    raise ValueError(f"Invalid direction: {direction}")
+    return "b k i c, b k j c -> b i j c"
 
 
 class TriangleMultiplication(BaseComponent):
@@ -28,6 +34,8 @@ class TriangleMultiplication(BaseComponent):
         in_features: Number of input features.
         direction: Direction of triangle multiplication,
             either "incoming" or "outgoing".
+        dropout_probability: Probability for row dropout applied to the output
+            before the residual addition.
         config: Configuration for the TriangleMultiplication component.
     """
 
@@ -36,6 +44,7 @@ class TriangleMultiplication(BaseComponent):
         in_features: int,
         direction: Literal["incoming", "outgoing"] = "incoming",
         config: TriangleMultiplicationConfig | None = None,
+        dropout_probability: float = 0.0,
     ):
         """Initializes the TriangleMultiplication component.
 
@@ -44,13 +53,13 @@ class TriangleMultiplication(BaseComponent):
             direction: Direction of triangle multiplication,
                 either "incoming" or "outgoing".
             config: Configuration for the TriangleMultiplication component.
+            dropout_probability: Probability for row dropout applied to the output
+                before the residual addition.
         """
         config = default(config, TriangleMultiplicationConfig())
         super().__init__()
         self._in_features = in_features
         self._direction = direction
-        self._norm = instantiate_norm_layer(config.norm_type, in_features)
-
         self._ab_proj = nn.Linear(in_features, 4 * in_features, bias=config.use_bias)
         self._gate_proj = nn.Sequential(
             nn.Linear(in_features, in_features, bias=config.use_bias),
@@ -61,29 +70,32 @@ class TriangleMultiplication(BaseComponent):
             instantiate_norm_layer(config.norm_type, in_features),
             nn.Linear(in_features, in_features, config.use_bias),
         )
+        self._dropout = Dropout(probability=dropout_probability, axis="row")
 
     @property
     @override
     def in_features(self) -> int:
+        """Number of input features."""
         return self._in_features
 
     @property
     @override
     def out_features(self) -> int:
+        """Number of output features."""
         return self._in_features
 
-    def forward(self, x: BatchedMatrixTensor, seq_lens: th.Tensor):
+    def forward(
+        self, x: BatchedMatrixTensor, seq_lens: th.Tensor
+    ) -> BatchedMatrixTensor:
         """Forward pass of the TriangleMultiplication component.
 
         Args:
-            x (BatchedMatrixTensor): Input tensor of shape
-                (batch_size, N, N, in_features).
-            seq_lens (th.Tensor): Sequence lengths tensor of shape (batch_size,).
+            x: Pre-normed input tensor of shape (batch_size, N, N, in_features).
+            seq_lens: Sequence lengths tensor of shape (batch_size,).
 
         Returns:
-            BatchedMatrixTensor: Output tensor of shape (batch_size, N, N, in_features).
+            Output tensor of shape (batch_size, N, N, in_features).
         """
-        x = self._norm(x)
         a, b = self._ab_proj(x).chunk(2, dim=-1)
         a = gated_linear_unit(a)
         b = gated_linear_unit(b)
@@ -92,7 +104,8 @@ class TriangleMultiplication(BaseComponent):
         mask = self.create_mask(seq_lens, x)
         a = self.apply_mask(a, mask)
         b = self.apply_mask(b, mask)
-        return gate * self._out_operation(th.einsum(self._triangle_eq, a, b))
+        result = gate * self._out_operation(th.einsum(self._triangle_eq, a, b))
+        return self._dropout(result)
 
     @staticmethod
     def create_mask(seq_lens: th.Tensor, x: BatchedMatrixTensor) -> th.Tensor:

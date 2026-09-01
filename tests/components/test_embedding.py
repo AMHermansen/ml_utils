@@ -9,6 +9,12 @@ from ml_utils.components import (
     CosineEmbedding,
     FourierEmbedding,
 )
+from tests.helpers import float_tensors
+
+# CosineEmbedding requires inputs in [0, 1), mirroring the th.rand it replaces.
+UNIT_INTERVAL_ELEMENTS = st.floats(
+    min_value=0.0, max_value=1.0, allow_nan=False, allow_infinity=False
+)
 
 
 class TestFourierEmbedding:
@@ -18,14 +24,15 @@ class TestFourierEmbedding:
         num_frequencies=st.integers(min_value=1, max_value=100),
         batch_size=st.integers(min_value=1, max_value=10),
         input_dim=st.integers(min_value=1, max_value=5),
+        data=st.data(),
     )
     @settings(max_examples=100, deadline=10_000)
-    def test_output_shape(self, num_frequencies, batch_size, input_dim):
+    def test_output_shape(self, num_frequencies, batch_size, input_dim, data):
         """Test that output has correct shape."""
         embedding = FourierEmbedding(num_frequencies=num_frequencies)
 
         # Test with various input shapes
-        input_tensor = th.randn(batch_size, input_dim)
+        input_tensor = data.draw(float_tensors(shape=(batch_size, input_dim)))
         output = embedding(input_tensor)
 
         assert output.shape == (batch_size, input_dim, num_frequencies)
@@ -63,24 +70,24 @@ class TestFourierEmbedding:
         expected = (x_value * embedding.freqs + embedding.phases).cos() + math.sqrt(2)
         assert th.allclose(output.squeeze(), expected, atol=1e-6)
 
-    @given(num_frequencies=st.integers(min_value=1, max_value=10))
+    @given(num_frequencies=st.integers(min_value=1, max_value=10), data=st.data())
     @settings(max_examples=20, deadline=10_000)
-    def test_different_dtypes(self, num_frequencies):
+    def test_different_dtypes(self, num_frequencies, data):
         """Test with different input dtypes."""
         embedding = FourierEmbedding(num_frequencies=num_frequencies)
 
         for dtype in [th.float32, th.float64]:
-            x = th.randn(2, 3, dtype=dtype)
+            x = data.draw(float_tensors(shape=(2, 3), dtype=dtype))
             output = embedding(x)
 
             assert output.dtype == dtype
 
-    @given(num_frequencies=st.integers(min_value=1, max_value=10))
+    @given(num_frequencies=st.integers(min_value=1, max_value=10), data=st.data())
     @settings(max_examples=10, deadline=10_000)
-    def test_gradients(self, num_frequencies):
+    def test_gradients(self, num_frequencies, data):
         """Test that gradients flow through the embedding."""
         embedding = FourierEmbedding(num_frequencies=num_frequencies)
-        x = th.randn(3, 2, requires_grad=True)
+        x = data.draw(float_tensors(shape=(3, 2))).requires_grad_(True)
 
         output = embedding(x)
         loss = output.sum()
@@ -96,15 +103,16 @@ class TestFourierEmbedding:
             st.integers(min_value=1, max_value=3),
             st.integers(min_value=1, max_value=3),
         ),
+        data=st.data(),
     )
     @settings(max_examples=20, deadline=10_000)
-    def test_arbitrary_shapes(self, num_frequencies, shape):
+    def test_arbitrary_shapes(self, num_frequencies, shape, data):
         """Test with arbitrary input shapes."""
         embedding = FourierEmbedding(num_frequencies=num_frequencies)
-        x = th.randn(*shape)
+        x = data.draw(float_tensors(shape=shape))
 
         output = embedding(x)
-        expected_shape = shape + (num_frequencies,)
+        expected_shape = (*shape, num_frequencies)
         assert output.shape == expected_shape
 
 
@@ -116,9 +124,10 @@ class TestCosineEmbedding:
         scheme=st.sampled_from(["linear", "lin", "exponential", "exp", "power", "pow"]),
         do_sin=st.booleans(),
         batch_size=st.integers(min_value=1, max_value=10),
+        data=st.data(),
     )
     @settings(max_examples=100, deadline=10_000)
-    def test_output_shape(self, out_dim, scheme, do_sin, batch_size):
+    def test_output_shape(self, out_dim, scheme, do_sin, batch_size, data):
         """Test that output has correct shape."""
         if do_sin and out_dim % 2 != 0:
             # When do_sin is True, out_dim must be even
@@ -131,7 +140,10 @@ class TestCosineEmbedding:
             do_sin=do_sin,
         )
 
-        x = th.rand(batch_size, 1)  # Input in [0, 1] range
+        # Input in [0, 1] range
+        x = data.draw(
+            float_tensors(shape=(batch_size, 1), elements=UNIT_INTERVAL_ELEMENTS)
+        )
         output = embedding(x)
 
         expected_out_dim = out_dim
@@ -233,7 +245,7 @@ class TestCosineEmbedding:
         )
 
         x = th.tensor([[0.5]])
-        output = embedding(x)
+        embedding(x)
 
         # Check that frequencies are computed correctly
         if scheme in {"linear", "lin"}:
@@ -258,9 +270,9 @@ class TestCosineEmbedding:
                 do_sin=False,
             )
 
-    @given(out_dim=st.integers(min_value=1, max_value=10))
+    @given(out_dim=st.integers(min_value=1, max_value=10), data=st.data())
     @settings(max_examples=10, deadline=10_000)
-    def test_different_dtypes(self, out_dim):
+    def test_different_dtypes(self, out_dim, data):
         """Test with different input dtypes."""
         embedding = CosineEmbedding(
             out_dim=out_dim,
@@ -271,14 +283,18 @@ class TestCosineEmbedding:
         )
 
         for dtype in [th.float32, th.float64]:
-            x = th.rand(2, 1, dtype=dtype)
+            x = data.draw(
+                float_tensors(
+                    shape=(2, 1), dtype=dtype, elements=UNIT_INTERVAL_ELEMENTS
+                )
+            )
             output = embedding(x)
 
             assert output.dtype == dtype
 
-    @given(out_dim=st.integers(min_value=1, max_value=10))
+    @given(out_dim=st.integers(min_value=1, max_value=10), data=st.data())
     @settings(max_examples=10, deadline=10_000)
-    def test_gradients(self, out_dim):
+    def test_gradients(self, out_dim, data):
         """Test that gradients flow through the embedding."""
         embedding = CosineEmbedding(
             out_dim=out_dim,
@@ -288,7 +304,16 @@ class TestCosineEmbedding:
             do_sin=False,
         )
 
-        x = th.rand(3, 1, requires_grad=True)
+        # x=0.0 exactly zeroes the gradient (d/dx cos(freq*x) = -freq*sin(freq*x)),
+        # so it's excluded here rather than testing a genuinely degenerate point.
+        x = data.draw(
+            float_tensors(
+                shape=(3, 1),
+                elements=st.floats(
+                    min_value=1e-3, max_value=1.0, allow_nan=False, allow_infinity=False
+                ),
+            )
+        ).requires_grad_(True)
         output = embedding(x)
         loss = output.sum()
         loss.backward()
@@ -303,9 +328,10 @@ class TestCosineEmbedding:
             st.integers(min_value=1, max_value=3),
             st.integers(min_value=1, max_value=3),
         ),
+        data=st.data(),
     )
     @settings(max_examples=20, deadline=10_000)
-    def test_arbitrary_shapes(self, out_dim, shape):
+    def test_arbitrary_shapes(self, out_dim, shape, data):
         """Test with arbitrary input shapes."""
         embedding = CosineEmbedding(
             out_dim=out_dim,
@@ -315,7 +341,7 @@ class TestCosineEmbedding:
             do_sin=False,
         )
 
-        x = th.rand(*shape)
+        x = data.draw(float_tensors(shape=shape, elements=UNIT_INTERVAL_ELEMENTS))
         output = embedding(x)
 
         expected_shape = (*shape, out_dim)

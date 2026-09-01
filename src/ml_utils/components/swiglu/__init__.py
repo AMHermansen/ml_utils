@@ -1,5 +1,6 @@
 from ._triton_swiglu import gated_linear_unit
 from .swiglu import (
+    PackedSwiGLUMLP,
     SwiGLU,
     SwiGLUBackends,
     SwiGLUMLP,
@@ -10,6 +11,7 @@ from .swiglu import (
 )
 
 __all__ = [
+    "PackedSwiGLUMLP",
     "SwiGLU",
     "SwiGLUBackends",
     "SwiGLUMLP",

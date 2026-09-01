@@ -15,7 +15,7 @@ A PyTorch-based machine learning utilities library providing reusable neural net
 
 ## Installation
 
-The library requires **Python 3.11+** and **PyTorch 2.10**.
+The library requires **Python 3.11+** and **PyTorch 2.10+**.
 
 ### Using `uv` (recommended)
 
@@ -36,8 +36,10 @@ pip install git+https://github.com/AMHermansen/ml_utils
 | `flash-attn` | Enables the [FlashAttention](https://github.com/Dao-AILab/flash-attention) backend for attention layers |
 | `lion` | Enables the [Lion optimizer](https://github.com/lucidrains/lion-pytorch) |
 
+PyTorch 2.10+ ships native varlen attention (`scaled_dot_product_attention` with variable-length support), which closes most of the performance gap with `flash-attn`. Installing `flash-attn` is therefore optional rather than strongly recommended.
+
 ```bash
-# Install with FlashAttention support (strongly recommended)
+# Install with FlashAttention support (optional)
 uv add "ml-utils[flash-attn] @ git+https://github.com/AMHermansen/ml_utils"
 ```
 

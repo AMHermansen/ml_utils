@@ -12,7 +12,7 @@ from lightning.pytorch.cli import SaveConfigCallback
 from lightning.pytorch.loggers import WandbLogger
 from typing_extensions import override
 
-from ml_utils.torch_utils.optim import Muon, suitable_for_muon
+from ml_utils.torch_utils.optim import AdamWS, Muon, suitable_for_muon
 
 if TYPE_CHECKING:
     from lightning.pytorch.utilities.types import (
@@ -25,11 +25,13 @@ class WandBSaveConfigCallback(SaveConfigCallback):
     def save_config(
         self, trainer: Trainer, pl_module: LightningModule, stage: str
     ) -> None:
-        if isinstance(trainer.logger, WandbLogger):
-            logger = cast("WandbLogger", trainer.logger)
+        wandb_logger = next(
+            (logger for logger in trainer.loggers if isinstance(logger, WandbLogger)),
+            None,
+        )
+        if wandb_logger is not None:
             assert trainer.log_dir is not None, "Trainer log_dir is None."
-            experiment = logger.experiment
-            experiment.log_artifact(
+            wandb_logger.experiment.log_artifact(
                 artifact_or_path=Path(trainer.log_dir, self.config_filename),
                 name="cli_config",
             )
@@ -47,7 +49,7 @@ class LightningConfig:
         scheduler_config: Configuration for the scheduler.
     """
 
-    optimizer_class: type[th.optim.Optimizer] = field(default=th.optim.AdamW)
+    optimizer_class: type[th.optim.Optimizer] = field(default=AdamWS)
     optimizer_kwargs: dict[str, Any] = field(default_factory=dict)
     scheduler_class: type[th.optim.lr_scheduler.LRScheduler] | None = None
     scheduler_kwargs: dict[str, Any] = field(default_factory=dict)
@@ -145,3 +147,4 @@ def configure_muon_optimizer(
                 **lightning_config.scheduler_config,
             }
         })
+    return cast("OptimizerLRSchedulerConfig", config)

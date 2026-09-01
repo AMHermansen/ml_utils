@@ -109,10 +109,10 @@ class CyclicWithWarmup(OneCycleLR):
 
     @override
     def get_lr(self):
-        """Overloaded method for aquiring new learning rates.
+        """Computes the current learning rates, wrapping the step count.
 
-        Only line that is changed from the original method is the step number!
-        Also removed the warning that step > length
+        Wraps `step_num` modulo `total_steps` so the schedule cycles indefinitely
+        instead of raising once `last_epoch` exceeds `total_steps`.
         """
         if not self._get_lr_called_within_step:  # pylint: disable=no-member
             warnings.warn(
@@ -123,7 +123,7 @@ class CyclicWithWarmup(OneCycleLR):
             )
 
         lrs = []
-        step_num = self.last_epoch % self.total_steps  # Only changed line!!!
+        step_num = self.last_epoch % self.total_steps
 
         for group in self.optimizer.param_groups:
             try:
