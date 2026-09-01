@@ -53,7 +53,16 @@ class RejectionAtFixedEfficiency(Metric):
         self.targets.append(targets)
 
     @override
-    def compute(self) -> float:
+    def compute(self) -> th.Tensor:
+        """Computes background rejection at the fixed signal efficiency.
+
+        Returns:
+            A scalar tensor holding the rejection ``1 / background_efficiency``.
+            ``nan`` if there is no signal or no background in the accumulated
+            data, and ``inf`` if the background efficiency at the chosen
+            threshold is exactly zero. A tensor rather than a float because
+            Lightning rejects a non-tensor from a logged metric's `compute`.
+        """
         preds = th.cat(self.predictions, dim=0)
         targets = th.cat(self.targets, dim=0)
 
@@ -65,7 +74,7 @@ class RejectionAtFixedEfficiency(Metric):
         )
 
         if signal_mask.sum() == 0 or background_mask.sum() == 0:
-            return float("nan")
+            return self._scalar(float("nan"), preds)
 
         sorted_scores, _ = th.sort(preds[signal_mask], dim=0, descending=True)
         threshold_index = int(self.target_efficiency * signal_mask.sum())
@@ -76,8 +85,12 @@ class RejectionAtFixedEfficiency(Metric):
             (preds[background_mask] >= threshold).float().mean().item()
         )
         if background_efficiency == 0:
-            return float("inf")
-        return 1.0 / background_efficiency
+            return self._scalar(float("inf"), preds)
+        return self._scalar(1.0 / background_efficiency, preds)
+
+    def _scalar(self, value: float, reference: th.Tensor) -> th.Tensor:
+        """Wraps a Python float as a scalar tensor on the reference's device."""
+        return th.tensor(value, dtype=th.float32, device=reference.device)
 
 
 class SicAtFixedFPR(Metric):
@@ -144,13 +157,15 @@ class SicAtFixedFPR(Metric):
         self.targets.append(targets)
 
     @override
-    def compute(self) -> float:
+    def compute(self) -> th.Tensor:
         """Computes SIC at the operating point nearest ``target_fpr``.
 
         Returns:
-            The SIC value. Returns ``float("nan")`` if there is no signal or
-            no background in the accumulated data, and ``float("inf")`` if
+            A scalar tensor holding the SIC value. ``nan`` if there is no
+            signal or no background in the accumulated data, and ``inf`` if
             the false-positive rate at the chosen threshold is exactly zero.
+            A tensor rather than a float because Lightning rejects a
+            non-tensor from a logged metric's `compute`.
         """
         preds = th.cat(self.predictions, dim=0)
         targets = th.cat(self.targets, dim=0)
@@ -163,7 +178,7 @@ class SicAtFixedFPR(Metric):
         )
 
         if signal_mask.sum() == 0 or background_mask.sum() == 0:
-            return float("nan")
+            return self._scalar(float("nan"), preds)
 
         signal_scores = preds[signal_mask]
         background_scores = preds[background_mask]
@@ -177,5 +192,9 @@ class SicAtFixedFPR(Metric):
         tpr = (signal_scores >= threshold).float().mean().item()
 
         if fpr == 0:
-            return float("inf")
-        return tpr * (1.0 / fpr) ** 0.5
+            return self._scalar(float("inf"), preds)
+        return self._scalar(tpr * (1.0 / fpr) ** 0.5, preds)
+
+    def _scalar(self, value: float, reference: th.Tensor) -> th.Tensor:
+        """Wraps a Python float as a scalar tensor on the reference's device."""
+        return th.tensor(value, dtype=th.float32, device=reference.device)

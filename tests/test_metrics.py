@@ -13,9 +13,10 @@ def _make_binary_preds(background_scores: th.Tensor, signal_scores: th.Tensor):
     `from_logits=False`. Column 0 is unused filler.
     """
     scores = th.cat([background_scores, signal_scores])
-    targets = th.cat(
-        [th.zeros(background_scores.shape[0]), th.ones(signal_scores.shape[0])]
-    ).long()
+    targets = th.cat([
+        th.zeros(background_scores.shape[0]),
+        th.ones(signal_scores.shape[0]),
+    ]).long()
     preds = th.zeros(scores.shape[0], 2)
     preds[:, 1] = scores
     return preds, targets
@@ -123,3 +124,30 @@ def test_sic_from_logits_applies_softmax():
 
     assert math.isfinite(sic)
     assert sic > 1.0
+
+
+def test_sic_compute_returns_a_scalar_tensor():
+    """Lightning rejects a non-tensor from a logged metric's `compute`."""
+    metric = SicAtFixedFPR(signal_indices=1, background_indices=0, from_logits=False)
+    preds, targets = _make_binary_preds(
+        background_scores=th.rand(100) * 0.5,
+        signal_scores=0.5 + th.rand(100) * 0.5,
+    )
+    metric.update(preds, targets)
+    value = metric.compute()
+    assert isinstance(value, th.Tensor)
+    assert value.ndim == 0
+
+
+def test_sic_compute_returns_a_tensor_for_the_degenerate_cases():
+    """The nan and inf branches must stay tensors too."""
+    signal_only = SicAtFixedFPR(
+        signal_indices=1, background_indices=0, from_logits=False
+    )
+    preds, targets = _make_binary_preds(
+        background_scores=th.empty(0), signal_scores=th.rand(20)
+    )
+    signal_only.update(preds, targets)
+    missing_class = signal_only.compute()
+    assert isinstance(missing_class, th.Tensor)
+    assert th.isnan(missing_class)
