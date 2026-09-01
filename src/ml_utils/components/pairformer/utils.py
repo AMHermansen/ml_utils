@@ -5,7 +5,7 @@ from typing import Literal
 import torch as th
 from torch import nn
 
-from ml_utils.components.attention import AttentionBiasMode
+from ml_utils.components.attention import AttentionBiasModeEnum
 from ml_utils.components.attention.attention_config import BiasAttentionConfig
 from ml_utils.components.swiglu import SwiGLUMLPConfig
 from ml_utils.utils import exists
