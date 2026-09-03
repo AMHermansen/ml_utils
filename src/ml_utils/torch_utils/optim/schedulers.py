@@ -43,6 +43,50 @@ class LinearWarmupCosineDecay(LambdaLR):
         super().__init__(optimizer, lr_lambda)
 
 
+class FlatThenExponentialDecay(LambdaLR):
+    def __init__(
+        self,
+        optimizer: Optimizer,
+        total_steps: int = 10000,
+        flat_fraction: float = 0.7,
+        final_factor: float = 1e-2,
+    ) -> None:
+        """Constant learning rate followed by a geometric decay over the final steps.
+
+        The rate is held at its initial value for the first `flat_fraction` of
+        `total_steps`, then decays geometrically to `final_factor` times the initial
+        value at `total_steps`, holding there afterwards.
+
+        Args:
+            optimizer: Optimizer to be scheduled.
+            total_steps: Step at which the decay reaches `final_factor`.
+            flat_fraction: Fraction of `total_steps` held at the initial rate.
+            final_factor: Learning rate factor at and after `total_steps`.
+
+        Raises:
+            ValueError: If `total_steps` is not positive, `flat_fraction` is outside
+                [0, 1), or `final_factor` is not positive.
+        """
+        if total_steps <= 0:
+            raise ValueError(f"total_steps must be positive, got {total_steps}")
+        if not 0.0 <= flat_fraction < 1.0:
+            raise ValueError(f"flat_fraction must be in [0, 1), got {flat_fraction}")
+        if final_factor <= 0.0:
+            raise ValueError(f"final_factor must be positive, got {final_factor}")
+
+        flat_steps = int(flat_fraction * total_steps)
+        decay_steps = total_steps - flat_steps
+
+        def lr_lambda(steps: int) -> float:
+            if steps <= flat_steps:
+                return 1.0
+            if steps >= total_steps:
+                return final_factor
+            return final_factor ** ((steps - flat_steps) / decay_steps)
+
+        super().__init__(optimizer, lr_lambda)
+
+
 # This class is adapted from: github.com/mattcleigh/mltools
 class LinearWarmupRootDecay(LRScheduler):
     """Learning rate scheduler with a linear wamup and a sqrt decay."""

@@ -6,6 +6,7 @@ from .adamws import AdamWS
 from .muon import Muon, suitable_for_muon
 from .schedulers import (
     CyclicWithWarmup,
+    FlatThenExponentialDecay,
     LinearWarmupCosineDecay,
     LinearWarmupRootDecay,
     WarmupToConstant,
@@ -23,6 +24,7 @@ except ImportError:
 __all__ = [
     "AdamWS",
     "CyclicWithWarmup",
+    "FlatThenExponentialDecay",
     "LinearWarmupCosineDecay",
     "LinearWarmupRootDecay",
     "Lion",
