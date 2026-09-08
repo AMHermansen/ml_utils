@@ -1,8 +1,4 @@
-"""Tests for ``ml_utils.callbacks.LoadPretrainedWeights``.
-
-Exercises real ``LightningModule``/``Trainer`` objects (no mocking) so the tests
-lock down the actual checkpoint-loading behavior against Lightning's own hooks.
-"""
+"""Tests for ``ml_utils.callbacks.LoadPretrainedWeights``."""
 
 from pathlib import Path
 from typing import Any
@@ -81,9 +77,7 @@ def test_load_pretrained_weights_overrides_random_init(tmp_path: Path) -> None:
 
     target = _TinyModel()
     capture = _WeightCapture()
-    _train_one_step(
-        target, callbacks=[LoadPretrainedWeights(str(ckpt_path)), capture]
-    )
+    _train_one_step(target, callbacks=[LoadPretrainedWeights(str(ckpt_path)), capture])
 
     assert capture.captured is not None
     th.testing.assert_close(capture.captured.cpu(), expected_weight.cpu())
