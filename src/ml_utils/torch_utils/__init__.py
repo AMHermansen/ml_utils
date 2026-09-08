@@ -1,3 +1,5 @@
+from .ema import cosine_schedule_value, ema_update_
+from .koleo import koleo_loss
 from .misc import (
     append_dimensions,
     convert_to_numpy,
@@ -25,6 +27,8 @@ __all__ = [
     "append_dimensions",
     "convert_to_numpy",
     "convert_to_torch",
+    "cosine_schedule_value",
+    "ema_update_",
     "get_masked_cu_seqlens",
     "get_packed_mean_aggregation",
     "get_packed_mean_loss",
@@ -32,6 +36,7 @@ __all__ = [
     "get_packed_position_ids",
     "get_packed_sum_aggregation",
     "is_increasing_sequence",
+    "koleo_loss",
     "pack_tensor",
     "pack_tensors",
     "prepend_tokens_to_packed_tensor",
