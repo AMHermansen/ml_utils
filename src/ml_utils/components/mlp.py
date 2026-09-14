@@ -65,12 +65,15 @@ class MLPConfig:
         context_config: Configuration for context features.
         hidden_features: Number of hidden features in the MLP. If None, defaults to
             out_features.
+        final_block_config: Configuration for the output block. None reuses
+            block_config.
     """
 
     block_config: MLPBlockConfig = field(default_factory=MLPBlockConfig)
     context_config: MLPContextConfig = field(default_factory=MLPContextConfig)
     num_layers: int = 2
     hidden_features: int | None = None
+    final_block_config: MLPBlockConfig | None = None
 
 
 class MLPBlock(BaseComponent):
@@ -375,7 +378,7 @@ class MLP(BaseComponent):
                 if self._context_config.apply_on_output
                 else 0
             ),
-            config=self._block_config,
+            config=self._config.final_block_config or self._block_config,
         )
 
     @overload

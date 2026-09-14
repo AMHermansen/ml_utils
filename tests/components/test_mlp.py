@@ -303,3 +303,38 @@ class TestEdgeCases:
         x = th.randn(4, 16)
         output = block(x)
         assert output.shape == (4, 32)
+
+
+class TestMLPFinalBlockConfig:
+    def test_default_config_activates_output_block(self):
+        """Default config keeps the block activation on the output block."""
+        mlp = MLP(in_features=8, out_features=4)
+        assert not isinstance(mlp._out_block.activation, nn.Identity)
+
+    def test_final_block_config_gives_unsquashed_linear_output(self):
+        """final_block_config with Identity yields a bare linear output block."""
+        config = MLPConfig(
+            num_layers=2,
+            final_block_config=MLPBlockConfig(activation="Identity", norm=None),
+        )
+        mlp = MLP(in_features=8, out_features=4, config=config)
+
+        assert isinstance(mlp._out_block.activation, nn.Identity)
+        assert isinstance(mlp._out_block.norm, nn.Identity)
+
+        x = th.randn(4, 8)
+        hidden = mlp._in_block(x)
+        assert th.allclose(mlp(x), mlp._out_block.linear(hidden), atol=1e-6)
+
+    def test_final_block_config_leaves_input_block_untouched(self):
+        """final_block_config only affects the output block, not the input block."""
+        config = MLPConfig(
+            final_block_config=MLPBlockConfig(activation="Identity", norm=None),
+        )
+        mlp = MLP(in_features=8, out_features=4, config=config)
+        assert not isinstance(mlp._in_block.activation, nn.Identity)
+
+    def test_default_hidden_width_equals_out_features(self):
+        """With no hidden_features set, the hidden width collapses to out_features."""
+        mlp = MLP(in_features=128, out_features=2)
+        assert mlp._in_block.out_features == 2
