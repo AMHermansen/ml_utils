@@ -5,6 +5,38 @@ import torch.nn.functional as F
 from torch import Tensor
 
 
+def bce_with_randomized_label_smoothing(
+    logits: Tensor,
+    target: Tensor,
+    smoothing: float = 0.05,
+    reduction: str = "mean",
+) -> Tensor:
+    """Binary cross-entropy from logits with per-element randomized label smoothing.
+
+    Each target is moved toward 0.5 by an independent random fraction drawn
+    uniformly from ``[0, smoothing)``:
+    ``target' = target - sign(target - 0.5) * U[0, smoothing) * 1``.
+    With ``smoothing=0`` this is exactly
+    ``binary_cross_entropy_with_logits``.
+
+    Args:
+        logits: Raw logits, any shape.
+        target: Binary targets (0. or 1.) broadcastable to `logits`'s shape.
+        smoothing: Upper bound on the per-element shift toward 0.5.
+        reduction: Reduction applied to the per-element loss: "mean", "sum",
+            or "none".
+
+    Returns:
+        Scalar loss tensor, or the per-element loss tensor if
+        `reduction="none"`.
+    """
+    if smoothing > 0:
+        target = target - (target - 0.5).sign() * th.rand_like(target) * smoothing
+    return F.binary_cross_entropy_with_logits(
+        logits, target.view_as(logits), reduction=reduction
+    )
+
+
 def focal_loss_with_logits(
     input_: Tensor,
     target: Tensor,
