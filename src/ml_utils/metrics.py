@@ -96,10 +96,11 @@ class RejectionAtFixedEfficiency(Metric):
 class SicAtFixedFPR(Metric):
     """Significance improvement characteristic at a fixed false-positive rate.
 
-    SIC = TPR * sqrt(1 / FPR), evaluated at the operating point whose false
-    positive rate is nearest a fixed ``target_fpr``. This measures how much a
-    classifier improves the significance of a rare-signal search over doing
-    nothing, at a given background-rejection operating point.
+    SIC = TPR * sqrt(1 / FPR), evaluated at the ROC operating point whose
+    false positive rate equals a fixed ``target_fpr`` (TPR linearly
+    interpolated between the two bracketing ROC points). This measures how
+    much a classifier improves the significance of a rare-signal search over
+    doing nothing, at a given background-rejection operating point.
     """
 
     def __init__(
@@ -158,14 +159,18 @@ class SicAtFixedFPR(Metric):
 
     @override
     def compute(self) -> th.Tensor:
-        """Computes SIC at the operating point nearest ``target_fpr``.
+        """Computes SIC at ``target_fpr``.
+
+        The ROC curve is built with tied scores collapsed to a single point,
+        then TPR is linearly interpolated at exactly ``target_fpr``. A
+        constant/degenerate score therefore yields the no-skill value
+        ``sqrt(target_fpr)`` rather than an inflated one.
 
         Returns:
             A scalar tensor holding the SIC value. ``nan`` if there is no
-            signal or no background in the accumulated data, and ``inf`` if
-            the false-positive rate at the chosen threshold is exactly zero.
-            A tensor rather than a float because Lightning rejects a
-            non-tensor from a logged metric's `compute`.
+            signal or no background in the accumulated data, ``inf`` if
+            ``target_fpr`` is zero. A tensor rather than a float because
+            Lightning rejects a non-tensor from a logged metric's `compute`.
         """
         preds = th.cat(self.predictions, dim=0)
         targets = th.cat(self.targets, dim=0)
@@ -180,20 +185,50 @@ class SicAtFixedFPR(Metric):
         if signal_mask.sum() == 0 or background_mask.sum() == 0:
             return self._scalar(float("nan"), preds)
 
-        signal_scores = preds[signal_mask]
-        background_scores = preds[background_mask]
-
-        sorted_background, _ = th.sort(background_scores, descending=True)
-        threshold_index = int(self.target_fpr * background_mask.sum())
-        threshold_index = min(threshold_index, background_mask.sum() - 1)
-        threshold = sorted_background[threshold_index]
-
-        fpr = (background_scores >= threshold).float().mean().item()
-        tpr = (signal_scores >= threshold).float().mean().item()
-
-        if fpr == 0:
+        target_fpr = min(float(self.target_fpr), 1.0)
+        if target_fpr == 0.0:
             return self._scalar(float("inf"), preds)
-        return self._scalar(tpr * (1.0 / fpr) ** 0.5, preds)
+
+        tpr_at_target = self._interpolate_tpr_at_fpr(
+            preds[signal_mask], preds[background_mask], target_fpr
+        )
+        return self._scalar(tpr_at_target * (1.0 / target_fpr) ** 0.5, preds)
+
+    def _interpolate_tpr_at_fpr(
+        self,
+        signal_scores: th.Tensor,
+        background_scores: th.Tensor,
+        target_fpr: float,
+    ) -> float:
+        """Linearly interpolate the tie-collapsed ROC curve's TPR at a fixed FPR."""
+        scores = th.cat([signal_scores, background_scores])
+        is_signal = th.cat([
+            th.ones_like(signal_scores),
+            th.zeros_like(background_scores),
+        ])
+        _, order = th.sort(scores, descending=True, stable=True)
+        scores = scores[order]
+        is_signal = is_signal[order]
+
+        true_positives = th.cumsum(is_signal, dim=0)
+        false_positives = th.cumsum(1.0 - is_signal, dim=0)
+
+        last_of_tie_run = th.ones_like(scores, dtype=th.bool)
+        last_of_tie_run[:-1] = scores[1:] != scores[:-1]
+
+        origin = th.zeros(1, device=scores.device)
+        tpr = th.cat([origin, true_positives[last_of_tie_run] / true_positives[-1]])
+        fpr = th.cat([origin, false_positives[last_of_tie_run] / false_positives[-1]])
+
+        upper = int(
+            th.searchsorted(fpr, th.tensor(target_fpr, device=fpr.device)).item()
+        )
+        upper = min(max(upper, 1), fpr.numel() - 1)
+        fpr_lo, fpr_hi = fpr[upper - 1].item(), fpr[upper].item()
+        tpr_lo, tpr_hi = tpr[upper - 1].item(), tpr[upper].item()
+        if fpr_hi == fpr_lo:
+            return tpr_hi
+        return tpr_lo + (tpr_hi - tpr_lo) * (target_fpr - fpr_lo) / (fpr_hi - fpr_lo)
 
     def _scalar(self, value: float, reference: th.Tensor) -> th.Tensor:
         """Wraps a Python float as a scalar tensor on the reference's device."""

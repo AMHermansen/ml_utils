@@ -1,6 +1,8 @@
 import math
 
 import torch as th
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 from ml_utils.metrics import SicAtFixedFPR
 
@@ -151,3 +153,86 @@ def test_sic_compute_returns_a_tensor_for_the_degenerate_cases():
     missing_class = signal_only.compute()
     assert isinstance(missing_class, th.Tensor)
     assert th.isnan(missing_class)
+
+
+def test_sic_constant_prediction_is_no_skill_not_one():
+    """A collapsed classifier that emits one score for every jet must report
+    the no-skill SIC (~sqrt(target_fpr)), not the inflated 1.0 the tied
+    threshold used to produce.
+    """
+    target_fpr = 0.01
+    metric = SicAtFixedFPR(
+        signal_indices=[1],
+        background_indices=[0],
+        target_fpr=target_fpr,
+        from_logits=False,
+    )
+    preds, targets = _make_binary_preds(
+        background_scores=th.full((5_000,), 3.14),
+        signal_scores=th.full((5_000,), 3.14),
+    )
+    metric.update(preds, targets)
+    sic = metric.compute()
+
+    assert abs(float(sic) - math.sqrt(target_fpr)) < 0.02
+    assert float(sic) < 0.5
+
+
+@settings(deadline=None, max_examples=50)
+@given(
+    constant=st.floats(min_value=-20.0, max_value=20.0),
+    signal_fraction=st.floats(min_value=0.1, max_value=0.9),
+)
+def test_sic_constant_prediction_is_finite_no_skill(constant, signal_fraction):
+    """For any constant score and any class balance, SIC is finite and equal to
+    the no-skill baseline.
+    """
+    target_fpr = 0.01
+    total = 4_000
+    num_signal = max(1, int(signal_fraction * total))
+    metric = SicAtFixedFPR(
+        signal_indices=[1],
+        background_indices=[0],
+        target_fpr=target_fpr,
+        from_logits=False,
+    )
+    preds, targets = _make_binary_preds(
+        background_scores=th.full((total - num_signal,), constant),
+        signal_scores=th.full((num_signal,), constant),
+    )
+    metric.update(preds, targets)
+    sic = float(metric.compute())
+
+    assert math.isfinite(sic)
+    assert abs(sic - math.sqrt(target_fpr)) < 0.05
+
+
+@settings(deadline=None, max_examples=30)
+@given(seed=st.integers(min_value=0, max_value=10_000))
+def test_sic_invariant_under_monotonic_score_transform(seed):
+    """SIC only depends on score ranking, so a strictly-monotonic transform of
+    every score must leave it unchanged.
+    """
+    generator = th.Generator().manual_seed(seed)
+    background_scores = th.randn(6_000, generator=generator)
+    signal_scores = th.randn(6_000, generator=generator) + 1.5
+
+    def sic_for(transform):
+        metric = SicAtFixedFPR(
+            signal_indices=[1],
+            background_indices=[0],
+            target_fpr=0.05,
+            from_logits=False,
+        )
+        preds, targets = _make_binary_preds(
+            transform(background_scores), transform(signal_scores)
+        )
+        metric.update(preds, targets)
+        return float(metric.compute())
+
+    identity = sic_for(lambda scores: scores)
+    scaled = sic_for(lambda scores: 2.0 * scores + 1.0)
+    exponentiated = sic_for(th.exp)
+
+    assert abs(identity - scaled) < 1e-4
+    assert abs(identity - exponentiated) < 1e-4
