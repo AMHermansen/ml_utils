@@ -104,7 +104,10 @@ def _swiglu_bwd_kernel(
     tl.store(dx2_ptrs, dx2.to(dx_ptr.dtype.element_ty), mask=mask)
 
 
-@th.library.triton_op("ml_utils::swiglu_fwd", mutates_args=())
+# custom_op (not triton_op): BUCKET_M below feeds a Triton constexpr, which
+# must resolve to one concrete value - tracing into that would force a guard,
+# and a recompile, on every bucket crossing.
+@th.library.custom_op("ml_utils::swiglu_fwd", mutates_args=())
 def _swiglu_fwd(
     x: th.Tensor, inner_factor: float, inv_outer_factor: float
 ) -> th.Tensor:
@@ -119,7 +122,7 @@ def _swiglu_fwd(
             triton.cdiv(M, meta["BLOCK_M"]),
             triton.cdiv(D, meta["BLOCK_D"]),
         )
-    th.library.wrap_triton(_swiglu_fwd_kernel)[grid](
+    _swiglu_fwd_kernel[grid](
         x_2d,
         out_2d,
         x_2d.stride(0),
@@ -135,7 +138,7 @@ def _swiglu_fwd(
     return out_2d.view(*original_shape[:-1], D)
 
 
-@th.library.triton_op("ml_utils::swiglu_bwd", mutates_args=())
+@th.library.custom_op("ml_utils::swiglu_bwd", mutates_args=())
 def _swiglu_bwd(
     x: th.Tensor, dout: th.Tensor, inner_factor: float, inv_outer_factor: float
 ) -> th.Tensor:
@@ -151,7 +154,7 @@ def _swiglu_bwd(
             triton.cdiv(M, meta["BLOCK_M"]),
             triton.cdiv(D, meta["BLOCK_D"]),
         )
-    th.library.wrap_triton(_swiglu_bwd_kernel)[grid](
+    _swiglu_bwd_kernel[grid](
         x_2d,
         dout_2d,
         dx_2d,
@@ -213,8 +216,7 @@ def triton_swiglu(
 ) -> jt.Float[th.Tensor, "... in_features // 2"]:
     """SwiGLU activation function backed by a fused Triton kernel.
 
-    Registered via torch.library.triton_op so it is fully transparent to
-    torch.compile (no fallback to the math backend needed).
+    Registered via torch.library.custom_op, transparent to torch.compile.
     """
     return _swiglu_fwd(tensor.contiguous(), inner_factor, 1.0 / outer_factor)
 
