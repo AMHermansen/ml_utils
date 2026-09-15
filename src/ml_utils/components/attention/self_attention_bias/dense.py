@@ -102,8 +102,8 @@ class SelfAttentionBias(BaseComponent):
         self._compute_scores = partial(th.einsum, "b i h d, b j h d -> b h i j")
         self._compute_out = partial(th.einsum, "b h i j, b h j d -> b i h d")
 
-    @classmethod
     # Narrower than BaseComponent's signature: only the two packed siblings are valid.
+    @classmethod
     def from_packed_module(  # pyright: ignore[reportIncompatibleMethodOverride]
         cls,
         packed_module: "PackedSelfAttentionBiasDense | PackedSelfAttentionBiasFull",

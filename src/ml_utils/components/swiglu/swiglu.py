@@ -192,8 +192,8 @@ class SwiGLUMLP(BaseComponent):
         self._features = in_features
         self._mode: Literal["swish", "mp", "gelu", "silu"] = config.mode
 
-    @classmethod
     # Narrower than BaseComponent's signature: only PackedSwiGLUMLP is valid here.
+    @classmethod
     def from_packed_module(  # pyright: ignore[reportIncompatibleMethodOverride]
         cls, packed_module: "PackedSwiGLUMLP"
     ) -> "SwiGLUMLP":
@@ -288,8 +288,8 @@ class PackedSwiGLUMLP(PackedAdapter):
         """
         super().__init__(SwiGLUMLP(in_features, config))
 
-    @classmethod
     # Narrower than BaseComponent's signature: only SwiGLUMLP is valid here.
+    @classmethod
     def from_dense_module(  # pyright: ignore[reportIncompatibleMethodOverride]
         cls, dense_module: "SwiGLUMLP"
     ) -> "PackedSwiGLUMLP":

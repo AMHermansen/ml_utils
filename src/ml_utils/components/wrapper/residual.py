@@ -180,8 +180,8 @@ class Residual(ResidualMixer[th.Tensor]):
         self.norm = setup_norm(config, self.in_features)
         self.layer_scale = setup_layer_scale(config, self.out_features)
 
-    @classmethod
     # Narrower than BaseComponent's signature: only PackedResidual is valid here.
+    @classmethod
     def from_packed_module(  # pyright: ignore[reportIncompatibleMethodOverride]
         cls, packed_module: "PackedResidual"
     ) -> "Residual":
@@ -294,8 +294,8 @@ class PackedResidual(ResidualMixer[PackedTensor], PackedBaseComponent):
         self.norm = setup_norm(config, self.in_features)
         self.layer_scale = setup_layer_scale(config, self.out_features)
 
-    @classmethod
     # Narrower than BaseComponent's signature: only Residual is valid here.
+    @classmethod
     def from_dense_module(  # pyright: ignore[reportIncompatibleMethodOverride]
         cls, dense_module: "Residual"
     ) -> "PackedResidual":
@@ -524,8 +524,8 @@ class ResidualWithContext(_ContextConditionedResidualMixer):
             )
         super().__init__(wrapped_component, context_dim, config)
 
-    @classmethod
     # Narrower than BaseComponent's signature: only PackedResidualWithContext valid.
+    @classmethod
     def from_packed_module(  # pyright: ignore[reportIncompatibleMethodOverride]
         cls, packed_module: "PackedResidualWithContext"
     ) -> "ResidualWithContext":
@@ -623,8 +623,8 @@ class PackedResidualWithContext(_ContextConditionedResidualMixer, PackedBaseComp
             )
         super().__init__(wrapped_component, context_dim, config)
 
-    @classmethod
     # Narrower than BaseComponent's signature: only ResidualWithContext is valid.
+    @classmethod
     def from_dense_module(  # pyright: ignore[reportIncompatibleMethodOverride]
         cls, dense_module: "ResidualWithContext"
     ) -> "PackedResidualWithContext":

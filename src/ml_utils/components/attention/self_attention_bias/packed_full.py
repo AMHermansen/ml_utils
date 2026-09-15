@@ -87,8 +87,8 @@ class PackedSelfAttentionBiasFull(PackedBaseComponent):
         )
         self._from_headed_layout = Rearrange("t h d -> t (h d)")
 
-    @classmethod
     # Narrower than BaseComponent's signature: only SelfAttentionBias is valid here.
+    @classmethod
     def from_dense_module(  # pyright: ignore[reportIncompatibleMethodOverride]
         cls, dense_module: "SelfAttentionBias"
     ) -> "PackedSelfAttentionBiasFull":
