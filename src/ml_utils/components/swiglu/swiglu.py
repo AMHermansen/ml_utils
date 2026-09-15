@@ -165,6 +165,12 @@ class SwiGLUMLPConfig:
 
 
 class SwiGLUMLP(BaseComponent):
+    """MLP with SwiGLU activation.
+
+    Build from a `PackedSwiGLUMLP` instance via `from_packed_module`, or
+    convert an instance of this class via `to_packed_module`.
+    """
+
     def __init__(
         self,
         in_features: int,
@@ -184,7 +190,50 @@ class SwiGLUMLP(BaseComponent):
         self._activation = SwiGLU(mode=config.mode, backend=config.backend)
         self._out_proj = nn.Linear(hidden_dimension, in_features)
         self._features = in_features
-        self._mode = config.mode
+        self._mode: Literal["swish", "mp", "gelu", "silu"] = config.mode
+
+    @classmethod
+    # Narrower than BaseComponent's signature: only PackedSwiGLUMLP is valid here.
+    def from_packed_module(  # pyright: ignore[reportIncompatibleMethodOverride]
+        cls, packed_module: "PackedSwiGLUMLP"
+    ) -> "SwiGLUMLP":
+        """Construct a SwiGLUMLP from a PackedSwiGLUMLP, copying weights.
+
+        Args:
+            packed_module: Source `PackedSwiGLUMLP` instance.
+
+        Returns:
+            A new `SwiGLUMLP` with weights copied from `packed_module`.
+
+        Raises:
+            TypeError: If `packed_module` is not a `PackedSwiGLUMLP`.
+        """
+        if not isinstance(packed_module, PackedSwiGLUMLP):
+            raise TypeError(
+                f"Expected a PackedSwiGLUMLP, got {type(packed_module).__name__}."
+            )
+        wrapped = packed_module.wrapped_component
+        if not isinstance(wrapped, SwiGLUMLP):
+            raise TypeError(
+                f"PackedSwiGLUMLP wraps a {type(wrapped).__name__}, expected a "
+                "SwiGLUMLP."
+            )
+        config = SwiGLUMLPConfig(
+            upscale_factor=wrapped._hidden_dimension / wrapped.in_features,
+            mode=wrapped._mode,
+            backend=wrapped.swiglu_backend,
+        )
+        dense_module = cls(wrapped.in_features, config).to(wrapped._in_proj.weight)
+        dense_module.load_state_dict(wrapped.state_dict())
+        return dense_module
+
+    def to_packed_module(self) -> "PackedSwiGLUMLP":
+        """Construct a PackedSwiGLUMLP equivalent to this instance.
+
+        Returns:
+            A new `PackedSwiGLUMLP` with weights copied from this instance.
+        """
+        return PackedSwiGLUMLP.from_dense_module(self)
 
     @property
     @override
@@ -218,6 +267,9 @@ class PackedSwiGLUMLP(PackedAdapter):
     so it can be wrapped by a packed-format Residual alongside genuinely packed
     components (attention).
 
+    Build from a `SwiGLUMLP` instance via `from_dense_module`, or convert an
+    instance of this class via `to_dense_module`.
+
     Args:
         in_features: Number of input features.
         config: Configuration for the SwiGLU MLP. See `SwiGLUMLPConfig`.
@@ -235,6 +287,45 @@ class PackedSwiGLUMLP(PackedAdapter):
             config: Configuration for the SwiGLU MLP. See `SwiGLUMLPConfig`.
         """
         super().__init__(SwiGLUMLP(in_features, config))
+
+    @classmethod
+    # Narrower than BaseComponent's signature: only SwiGLUMLP is valid here.
+    def from_dense_module(  # pyright: ignore[reportIncompatibleMethodOverride]
+        cls, dense_module: "SwiGLUMLP"
+    ) -> "PackedSwiGLUMLP":
+        """Construct a PackedSwiGLUMLP from a SwiGLUMLP, copying weights.
+
+        Args:
+            dense_module: Source `SwiGLUMLP` instance.
+
+        Returns:
+            A new `PackedSwiGLUMLP` with weights copied from `dense_module`.
+
+        Raises:
+            TypeError: If `dense_module` is not a `SwiGLUMLP`.
+        """
+        if not isinstance(dense_module, SwiGLUMLP):
+            raise TypeError(
+                f"Expected a SwiGLUMLP, got {type(dense_module).__name__}."
+            )
+        config = SwiGLUMLPConfig(
+            upscale_factor=dense_module._hidden_dimension / dense_module.in_features,
+            mode=dense_module._mode,
+            backend=dense_module.swiglu_backend,
+        )
+        packed_module = cls(dense_module.in_features, config).to(
+            dense_module._in_proj.weight
+        )
+        packed_module.wrapped_component.load_state_dict(dense_module.state_dict())
+        return packed_module
+
+    def to_dense_module(self) -> "SwiGLUMLP":
+        """Construct a SwiGLUMLP equivalent to this instance.
+
+        Returns:
+            A new `SwiGLUMLP` with weights copied from this instance.
+        """
+        return SwiGLUMLP.from_packed_module(self)
 
     @property
     def swiglu_backend(self) -> SwiGLUBackends:

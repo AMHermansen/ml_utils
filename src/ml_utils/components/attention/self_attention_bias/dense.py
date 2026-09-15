@@ -1,4 +1,5 @@
 from functools import partial
+from typing import TYPE_CHECKING
 
 import torch as th
 from einops.layers.torch import Rearrange
@@ -17,6 +18,10 @@ from ml_utils.torch_utils.types import (
 )
 from ml_utils.utils import default, exists
 
+if TYPE_CHECKING:
+    from .packed_dense import PackedSelfAttentionBiasDense
+    from .packed_full import PackedSelfAttentionBiasFull
+
 
 class SelfAttentionBias(BaseComponent):
     """Self-Attention with Biases.
@@ -24,6 +29,9 @@ class SelfAttentionBias(BaseComponent):
     This class implements a self-attention mechanism that uses attention bias.
     As such it processes both input features and bias features to compute attention
     scores.
+
+    Build from a `PackedSelfAttentionBiasDense`/`PackedSelfAttentionBiasFull`
+    instance via `from_packed_module`.
 
     Args:
         in_features: Number of input features.
@@ -93,6 +101,56 @@ class SelfAttentionBias(BaseComponent):
 
         self._compute_scores = partial(th.einsum, "b i h d, b j h d -> b h i j")
         self._compute_out = partial(th.einsum, "b h i j, b h j d -> b i h d")
+
+    @classmethod
+    # Narrower than BaseComponent's signature: only the two packed siblings are valid.
+    def from_packed_module(  # pyright: ignore[reportIncompatibleMethodOverride]
+        cls,
+        packed_module: "PackedSelfAttentionBiasDense | PackedSelfAttentionBiasFull",
+        bias_attention_mode: AttentionBiasModeEnum = AttentionBiasModeEnum.sdpa,
+    ) -> "SelfAttentionBias":
+        """Construct a SelfAttentionBias from a packed sibling, copying weights.
+
+        Args:
+            packed_module: Source `PackedSelfAttentionBiasDense` or
+                `PackedSelfAttentionBiasFull` instance.
+            bias_attention_mode: Attention backend for the new instance -
+                packed configs have no equivalent field to copy.
+
+        Returns:
+            A new `SelfAttentionBias` with weights copied from `packed_module`.
+
+        Raises:
+            TypeError: If `packed_module` is neither a
+                `PackedSelfAttentionBiasDense` nor a `PackedSelfAttentionBiasFull`.
+        """
+        from .packed_dense import PackedSelfAttentionBiasDense
+        from .packed_full import PackedSelfAttentionBiasFull
+
+        if not isinstance(
+            packed_module, PackedSelfAttentionBiasDense | PackedSelfAttentionBiasFull
+        ):
+            raise TypeError(
+                "Expected a PackedSelfAttentionBiasDense or "
+                f"PackedSelfAttentionBiasFull, got {type(packed_module).__name__}."
+            )
+        packed_config = packed_module._config
+        config = BiasAttentionConfig(
+            nheads=packed_config.nheads,
+            head_dim=packed_config.head_dim,
+            pre_norm_type=packed_config.pre_norm_type,
+            pre_norm_bias_type=packed_config.pre_norm_bias_type,
+            qkv_bias=packed_config.qkv_bias,
+            out_bias=packed_config.out_bias,
+            bias_bias=packed_config.bias_bias,
+            gate_bias=packed_config.gate_bias,
+            bias_attention_mode=bias_attention_mode,
+        )
+        dense_module = cls(
+            packed_module.in_features, packed_module._bias_features, config
+        ).to(packed_module._qkv_proj.weight)
+        dense_module.load_state_dict(packed_module.state_dict())
+        return dense_module
 
     @property
     def attention_bias_mode(self) -> AttentionBiasModeEnum:

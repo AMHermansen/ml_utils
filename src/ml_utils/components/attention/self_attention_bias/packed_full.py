@@ -1,14 +1,19 @@
+from typing import TYPE_CHECKING
+
 from einops.layers.torch import Rearrange
 from torch import nn
 from typing_extensions import override
 
 from ml_utils.components.attention._backends import packed_full_bias_attention
 from ml_utils.components.attention.attention_config import PackedBiasAttentionConfig
-from ml_utils.components.base import PackedBaseComponent
+from ml_utils.components.base import BaseComponent, PackedBaseComponent
 from ml_utils.components.utils import instantiate_norm_layer
 from ml_utils.torch_utils.misc import is_increasing_sequence
 from ml_utils.torch_utils.types import CulensTensor, PackedBiasTensor, PackedTensor
 from ml_utils.utils import default
+
+if TYPE_CHECKING:
+    from .dense import SelfAttentionBias
 
 
 class PackedSelfAttentionBiasFull(PackedBaseComponent):
@@ -18,6 +23,10 @@ class PackedSelfAttentionBiasFull(PackedBaseComponent):
     itself produced in packed form (e.g. via `pack_bias_matrix`, or computed
     packed to begin with), since that is what avoids ever materializing a
     dense (batch_size, Lmax, Lmax, bias_features) tensor.
+
+    Build from a `SelfAttentionBias` instance via `from_dense_module`, or from
+    either a `SelfAttentionBias` or `PackedSelfAttentionBiasDense` instance via
+    `from_equivalent_module`.
 
     Args:
         in_features: Number of input features.
@@ -77,6 +86,94 @@ class PackedSelfAttentionBiasFull(PackedBaseComponent):
             "t (h d) -> t h d", h=self._config.nheads
         )
         self._from_headed_layout = Rearrange("t h d -> t (h d)")
+
+    @classmethod
+    # Narrower than BaseComponent's signature: only SelfAttentionBias is valid here.
+    def from_dense_module(  # pyright: ignore[reportIncompatibleMethodOverride]
+        cls, dense_module: "SelfAttentionBias"
+    ) -> "PackedSelfAttentionBiasFull":
+        """Construct a PackedSelfAttentionBiasFull from a SelfAttentionBias.
+
+        Args:
+            dense_module: Source `SelfAttentionBias` instance.
+
+        Returns:
+            A new `PackedSelfAttentionBiasFull` with weights copied from
+            `dense_module`.
+
+        Raises:
+            TypeError: If `dense_module` is not a `SelfAttentionBias`.
+        """
+        from .dense import SelfAttentionBias
+
+        if not isinstance(dense_module, SelfAttentionBias):
+            raise TypeError(
+                f"Expected a SelfAttentionBias, got {type(dense_module).__name__}."
+            )
+        dense_config = dense_module._config
+        config = PackedBiasAttentionConfig(
+            nheads=dense_config.nheads,
+            head_dim=dense_config.head_dim,
+            pre_norm_type=dense_config.pre_norm_type,
+            pre_norm_bias_type=dense_config.pre_norm_bias_type,
+            qkv_bias=dense_config.qkv_bias,
+            out_bias=dense_config.out_bias,
+            bias_bias=dense_config.bias_bias,
+            gate_bias=dense_config.gate_bias,
+        )
+        packed_module = cls(
+            dense_module.in_features, dense_module._bias_features, config
+        ).to(dense_module._qkv_proj.weight)
+        packed_module.load_state_dict(dense_module.state_dict())
+        return packed_module
+
+    @classmethod
+    @override
+    def from_equivalent_module(
+        cls, other: "BaseComponent"
+    ) -> "PackedSelfAttentionBiasFull":
+        """Construct a PackedSelfAttentionBiasFull from a
+        PackedSelfAttentionBiasDense, or (via `from_dense_module`) a
+        SelfAttentionBias.
+
+        Args:
+            other: Source `PackedSelfAttentionBiasDense` or `SelfAttentionBias`
+                instance.
+
+        Returns:
+            A new `PackedSelfAttentionBiasFull` with weights copied from
+            `other`.
+        """
+        from .packed_dense import PackedSelfAttentionBiasDense
+
+        if not isinstance(other, PackedSelfAttentionBiasDense):
+            return super().from_equivalent_module(other)
+        other_config = other._config
+        config = PackedBiasAttentionConfig(
+            nheads=other_config.nheads,
+            head_dim=other_config.head_dim,
+            pre_norm_type=other_config.pre_norm_type,
+            pre_norm_bias_type=other_config.pre_norm_bias_type,
+            qkv_bias=other_config.qkv_bias,
+            out_bias=other_config.out_bias,
+            bias_bias=other_config.bias_bias,
+            gate_bias=other_config.gate_bias,
+        )
+        new_module = cls(other.in_features, other._bias_features, config).to(
+            other._qkv_proj.weight
+        )
+        new_module.load_state_dict(other.state_dict())
+        return new_module
+
+    def to_dense_module(self) -> "SelfAttentionBias":
+        """Construct a SelfAttentionBias equivalent to this instance.
+
+        Returns:
+            A new `SelfAttentionBias` with weights copied from this instance.
+        """
+        from .dense import SelfAttentionBias
+
+        return SelfAttentionBias.from_packed_module(self)
 
     @property
     @override

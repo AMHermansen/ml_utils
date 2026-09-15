@@ -12,6 +12,7 @@ from ml_utils.components import (
     CrossAttentionPoolingBlockConfig,
     PackedResidual,
     PackedResidualWithContext,
+    PackedSelfAttention,
     Residual,
     ResidualConfig,
     ResidualWithContext,
@@ -24,10 +25,12 @@ from ml_utils.components import (
 from ml_utils.components.attention import (
     BiasAttentionConfig,
     CrossAttentionConfig,
+    SelfAttentionBias,
     SelfAttentionConfig,
 )
 from ml_utils.components.base import PackedBaseComponent
 from ml_utils.components.pairformer import PairFormerBlock, PairFormerBlockConfig
+from ml_utils.components.swiglu import PackedSwiGLUMLP
 from ml_utils.components.wrapper.base import PackedAdapter
 from ml_utils.torch_utils.types import CulensTensor, PackedTensor
 from tests.helpers import float_tensors
@@ -312,6 +315,114 @@ def test_packed_residual_with_context_forwards_cu_seqlens_and_context():
     assert len(component.calls) == 1
     passed_cu_seqlens = component.calls[0][0]
     assert th.equal(passed_cu_seqlens, cu_seqlens)
+
+
+def test_packed_residual_from_dense_module_converts_wrapped_component():
+    dim = 8
+    dense = Residual(SwiGLUMLP(dim, config=None))
+    x = th.randn(5, dim)
+    cu_seqlens = th.tensor([0, 2, 5], dtype=th.int32)
+
+    packed = PackedResidual.from_dense_module(dense)
+
+    assert isinstance(packed.wrapped_component, PackedSwiGLUMLP)
+    assert th.equal(packed(x, cu_seqlens), dense(x))
+
+
+def test_residual_from_packed_module_converts_wrapped_component():
+    dim = 8
+    packed = PackedResidual(PackedSwiGLUMLP(dim))
+    x = th.randn(5, dim)
+    cu_seqlens = th.tensor([0, 2, 5], dtype=th.int32)
+
+    dense = Residual.from_packed_module(packed)
+
+    assert isinstance(dense.wrapped_component, SwiGLUMLP)
+    assert th.equal(dense(x), packed(x, cu_seqlens))
+
+
+def test_residual_to_packed_module_round_trips_via_from_dense_module():
+    dim = 8
+    dense = Residual(SwiGLUMLP(dim))
+    packed = dense.to_packed_module()
+    assert isinstance(packed, PackedResidual)
+    assert packed.to_dense_module() is not dense
+
+
+def test_packed_residual_from_dense_module_raises_for_ambiguous_wrapped_component():
+    """`SelfAttentionBias` has two valid packed siblings, so it deliberately
+    has no `to_packed_module` override - converting a `Residual` wrapping it
+    must fail loudly rather than guess.
+    """
+    dense = Residual(SelfAttentionBias(8, bias_features=4))
+
+    with pytest.raises(NotImplementedError, match="Residual"):
+        PackedResidual.from_dense_module(dense)
+
+
+def test_from_dense_module_raises_by_default_when_unsupported():
+    """A class with no dense counterpart (e.g. `PackedSelfAttention`) never
+    overrides `from_dense_module`/`to_packed_module`, so both raise.
+    """
+    dense = SwiGLUMLP(8)
+    with pytest.raises(NotImplementedError):
+        PackedSelfAttention.from_dense_module(dense)
+
+
+def test_packed_residual_with_context_from_dense_module_converts_wrapped_component():
+    dim, context_dim = 8, 4
+    dense = ResidualWithContext(SwiGLUMLP(dim), context_dim=context_dim)
+    x = th.randn(5, dim)
+    context = th.randn(5, context_dim)
+    cu_seqlens = th.tensor([0, 2, 5], dtype=th.int32)
+
+    packed = PackedResidualWithContext.from_dense_module(dense)
+
+    assert isinstance(packed.wrapped_component, PackedSwiGLUMLP)
+    assert th.equal(
+        packed(x, cu_seqlens, context=context), dense(x, context=context)
+    )
+
+
+def test_residual_with_context_from_packed_module_converts_wrapped_component():
+    dim, context_dim = 8, 4
+    packed = PackedResidualWithContext(PackedSwiGLUMLP(dim), context_dim=context_dim)
+    x = th.randn(5, dim)
+    context = th.randn(5, context_dim)
+    cu_seqlens = th.tensor([0, 2, 5], dtype=th.int32)
+
+    dense = ResidualWithContext.from_packed_module(packed)
+
+    assert isinstance(dense.wrapped_component, SwiGLUMLP)
+    assert th.equal(
+        dense(x, context=context), packed(x, cu_seqlens, context=context)
+    )
+
+
+def test_residual_from_packed_module_rejects_wrong_type():
+    with pytest.raises(TypeError):
+        Residual.from_packed_module(Residual(SwiGLUMLP(8)))  # type: ignore[arg-type]
+
+
+def test_packed_residual_from_dense_module_rejects_wrong_type():
+    with pytest.raises(TypeError):
+        PackedResidual.from_dense_module(  # type: ignore[arg-type]
+            PackedResidual(PackedSwiGLUMLP(8))
+        )
+
+
+def test_residual_with_context_from_packed_module_rejects_wrong_type():
+    with pytest.raises(TypeError):
+        ResidualWithContext.from_packed_module(  # type: ignore[arg-type]
+            ResidualWithContext(SwiGLUMLP(8), context_dim=4)
+        )
+
+
+def test_packed_residual_with_context_from_dense_module_rejects_wrong_type():
+    with pytest.raises(TypeError):
+        PackedResidualWithContext.from_dense_module(  # type: ignore[arg-type]
+            PackedResidualWithContext(PackedSwiGLUMLP(8), context_dim=4)
+        )
 
 
 def test_packed_adapter_is_a_packed_base_component():

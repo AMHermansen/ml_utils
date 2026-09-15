@@ -4,7 +4,12 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from ml_utils.components.base import PackedBaseComponent
-from ml_utils.components.swiglu import PackedSwiGLUMLP, SwiGLU, SwiGLUMLP
+from ml_utils.components.swiglu import (
+    PackedSwiGLUMLP,
+    SwiGLU,
+    SwiGLUMLP,
+    SwiGLUMLPConfig,
+)
 from tests.helpers import float_tensors
 
 CUDA_AVAILABLE = th.cuda.is_available()
@@ -173,3 +178,65 @@ def test_packed_swiglu_mlp_swiglu_backend_reaches_wrapped_component():
     new_backend = "math" if mlp.swiglu_backend != "math" else "triton"
     mlp.swiglu_backend = new_backend
     assert mlp.wrapped_component.swiglu_backend == new_backend
+
+
+@given(
+    dim=st.integers(min_value=2, max_value=128),
+    batch=st.integers(min_value=1, max_value=8),
+    data=st.data(),
+)
+@settings(deadline=10_000)
+def test_swiglu_mlp_from_packed_module_matches_source(dim, batch, data):
+    x = data.draw(float_tensors(shape=(batch, dim)))
+    packed = PackedSwiGLUMLP(dim, SwiGLUMLPConfig(backend="math"))
+
+    dense = SwiGLUMLP.from_packed_module(packed)
+
+    assert th.equal(dense(x), packed.wrapped_component(x))
+
+
+@given(
+    dim=st.integers(min_value=2, max_value=128),
+    batch=st.integers(min_value=1, max_value=8),
+    data=st.data(),
+)
+@settings(deadline=10_000)
+def test_packed_swiglu_mlp_from_dense_module_matches_source(dim, batch, data):
+    x = data.draw(float_tensors(shape=(batch, dim)))
+    dense = SwiGLUMLP(dim, SwiGLUMLPConfig(backend="math"))
+
+    packed = PackedSwiGLUMLP.from_dense_module(dense)
+
+    assert th.equal(packed.wrapped_component(x), dense(x))
+
+
+def test_swiglu_mlp_to_packed_module_round_trips_via_from_dense_module():
+    dense = SwiGLUMLP(16, SwiGLUMLPConfig(backend="math"))
+    packed = dense.to_packed_module()
+
+    assert isinstance(packed, PackedSwiGLUMLP)
+    dense_again = packed.to_dense_module()
+    x = th.randn(4, 16)
+    assert th.equal(dense(x), dense_again(x))
+
+
+def test_swiglu_mlp_from_packed_module_rejects_wrong_type():
+    with pytest.raises(TypeError):
+        SwiGLUMLP.from_packed_module(SwiGLUMLP(16))  # type: ignore[arg-type]
+
+
+def test_packed_swiglu_mlp_from_dense_module_rejects_wrong_type():
+    with pytest.raises(TypeError):
+        PackedSwiGLUMLP.from_dense_module(PackedSwiGLUMLP(16))  # type: ignore[arg-type]
+
+
+def test_swiglu_mlp_from_equivalent_module_delegates_to_from_packed_module():
+    """SwiGLUMLP has no explicit from_equivalent_module override - it gets one
+    for free via BaseComponent's default, which delegates to from_packed_module.
+    """
+    x = th.randn(4, 16)
+    packed = PackedSwiGLUMLP(16, SwiGLUMLPConfig(backend="math"))
+
+    dense = SwiGLUMLP.from_equivalent_module(packed)
+
+    assert th.equal(dense(x), packed.wrapped_component(x))

@@ -142,6 +142,11 @@ class ResidualMixer(Wrapper, ABC, Generic[StateT]):
 class Residual(ResidualMixer[th.Tensor]):
     """Wraps an unpacked module with a normalisation layer and residual connection.
 
+    Build from a `PackedResidual` instance via `from_packed_module`, or
+    convert an instance of this class via `to_packed_module` - both convert
+    the wrapped component automatically, and raise `NotImplementedError` if it
+    has no unambiguous dense equivalent.
+
     Args:
         component (BaseComponent): Wrapped component. Must not be a
             `PackedBaseComponent` - use `PackedResidual` for those.
@@ -175,6 +180,60 @@ class Residual(ResidualMixer[th.Tensor]):
         self.norm = setup_norm(config, self.in_features)
         self.layer_scale = setup_layer_scale(config, self.out_features)
 
+    @classmethod
+    # Narrower than BaseComponent's signature: only PackedResidual is valid here.
+    def from_packed_module(  # pyright: ignore[reportIncompatibleMethodOverride]
+        cls, packed_module: "PackedResidual"
+    ) -> "Residual":
+        """Construct a Residual from a PackedResidual, converting the wrapped
+        component automatically.
+
+        Args:
+            packed_module: Source `PackedResidual` instance.
+
+        Returns:
+            A new `Residual` with weights copied from `packed_module`,
+            including an automatically converted wrapped component.
+
+        Raises:
+            TypeError: If `packed_module` is not a `PackedResidual`.
+            NotImplementedError: If `packed_module`'s wrapped component has no
+                unambiguous dense equivalent.
+        """
+        if not isinstance(packed_module, PackedResidual):
+            raise TypeError(
+                f"Expected a PackedResidual, got {type(packed_module).__name__}."
+            )
+        wrapped_component = packed_module.wrapped_component
+        if not isinstance(wrapped_component, PackedBaseComponent):
+            raise TypeError(
+                f"{packed_module} wraps a {type(wrapped_component).__name__}, "
+                "expected a PackedBaseComponent."
+            )
+        try:
+            dense_component = wrapped_component.to_dense_module()
+        except NotImplementedError as error:
+            raise NotImplementedError(
+                f"Cannot convert {packed_module}: {error}"
+            ) from error
+        dense_module = cls(dense_component, packed_module._config).to(
+            next(dense_component.parameters())
+        )
+        dense_module.norm.load_state_dict(packed_module.norm.state_dict())
+        if exists(packed_module.layer_scale):
+            assert dense_module.layer_scale is not None
+            dense_module.layer_scale.data.copy_(packed_module.layer_scale.data)
+        return dense_module
+
+    def to_packed_module(self) -> "PackedResidual":
+        """Construct a PackedResidual equivalent to this instance.
+
+        Returns:
+            A new `PackedResidual` with weights copied from this instance,
+            including an automatically converted wrapped component.
+        """
+        return PackedResidual.from_dense_module(self)
+
     def __repr__(self) -> str:
         return f"Residual-{self.wrapped_component}"
 
@@ -198,6 +257,11 @@ class Residual(ResidualMixer[th.Tensor]):
 
 class PackedResidual(ResidualMixer[PackedTensor], PackedBaseComponent):
     """Wraps a packed module with a normalisation layer and residual connection.
+
+    Build from a `Residual` instance via `from_dense_module`, or convert an
+    instance of this class via `to_dense_module` - both convert the wrapped
+    component automatically, and raise `NotImplementedError` if it has no
+    unambiguous packed equivalent.
 
     Args:
         component (PackedBaseComponent): Wrapped component.
@@ -229,6 +293,53 @@ class PackedResidual(ResidualMixer[PackedTensor], PackedBaseComponent):
         self.dropout_rate = config.dropout_rate
         self.norm = setup_norm(config, self.in_features)
         self.layer_scale = setup_layer_scale(config, self.out_features)
+
+    @classmethod
+    # Narrower than BaseComponent's signature: only Residual is valid here.
+    def from_dense_module(  # pyright: ignore[reportIncompatibleMethodOverride]
+        cls, dense_module: "Residual"
+    ) -> "PackedResidual":
+        """Construct a PackedResidual from a Residual, converting the wrapped
+        component automatically.
+
+        Args:
+            dense_module: Source `Residual` instance.
+
+        Returns:
+            A new `PackedResidual` with weights copied from `dense_module`,
+            including an automatically converted wrapped component.
+
+        Raises:
+            TypeError: If `dense_module` is not a `Residual`.
+            NotImplementedError: If `dense_module`'s wrapped component has no
+                unambiguous packed equivalent.
+        """
+        if not isinstance(dense_module, Residual):
+            raise TypeError(f"Expected a Residual, got {type(dense_module).__name__}.")
+        wrapped_component = dense_module.wrapped_component
+        try:
+            packed_component = wrapped_component.to_packed_module()
+        except NotImplementedError as error:
+            raise NotImplementedError(
+                f"Cannot convert {dense_module}: {error}"
+            ) from error
+        packed_module = cls(packed_component, dense_module._config).to(
+            next(packed_component.parameters())
+        )
+        packed_module.norm.load_state_dict(dense_module.norm.state_dict())
+        if exists(dense_module.layer_scale):
+            assert packed_module.layer_scale is not None
+            packed_module.layer_scale.data.copy_(dense_module.layer_scale.data)
+        return packed_module
+
+    def to_dense_module(self) -> "Residual":
+        """Construct a Residual equivalent to this instance.
+
+        Returns:
+            A new `Residual` with weights copied from this instance, including
+            an automatically converted wrapped component.
+        """
+        return Residual.from_packed_module(self)
 
     def __repr__(self) -> str:
         return f"PackedResidual-{self.wrapped_component}"
@@ -294,6 +405,15 @@ class _ContextConditionedResidualMixer(ResidualMixer[th.Tensor], ABC):
             if config.use_layer_scale
             else nn.Identity()
         )
+
+    def _load_context_mixer_state(
+        self, other: "_ContextConditionedResidualMixer"
+    ) -> None:
+        """Copies norm/scale/shift/layer_scale_gate weights from another instance."""
+        self.norm.load_state_dict(other.norm.state_dict())
+        self.scale.load_state_dict(other.scale.state_dict())
+        self.shift.load_state_dict(other.shift.state_dict())
+        self.layer_scale_gate.load_state_dict(other.layer_scale_gate.state_dict())
 
     @property
     def has_layer_scale(self) -> bool:
@@ -374,6 +494,11 @@ class _ContextConditionedResidualMixer(ResidualMixer[th.Tensor], ABC):
 class ResidualWithContext(_ContextConditionedResidualMixer):
     """Wraps an unpacked module with adaptive normalisation, gating, and a residual
     connection.
+
+    Build from a `PackedResidualWithContext` instance via `from_packed_module`,
+    or convert an instance of this class via `to_packed_module` - both convert
+    the wrapped component automatically, and raise `NotImplementedError` if it
+    has no unambiguous dense equivalent.
     """
 
     def __init__(
@@ -399,6 +524,59 @@ class ResidualWithContext(_ContextConditionedResidualMixer):
             )
         super().__init__(wrapped_component, context_dim, config)
 
+    @classmethod
+    # Narrower than BaseComponent's signature: only PackedResidualWithContext valid.
+    def from_packed_module(  # pyright: ignore[reportIncompatibleMethodOverride]
+        cls, packed_module: "PackedResidualWithContext"
+    ) -> "ResidualWithContext":
+        """Construct a ResidualWithContext from a PackedResidualWithContext,
+        converting the wrapped component automatically.
+
+        Args:
+            packed_module: Source `PackedResidualWithContext` instance.
+
+        Returns:
+            A new `ResidualWithContext` with weights copied from
+            `packed_module`, including an automatically converted wrapped
+            component.
+
+        Raises:
+            TypeError: If `packed_module` is not a `PackedResidualWithContext`.
+            NotImplementedError: If `packed_module`'s wrapped component has no
+                unambiguous dense equivalent.
+        """
+        if not isinstance(packed_module, PackedResidualWithContext):
+            raise TypeError(
+                "Expected a PackedResidualWithContext, got "
+                f"{type(packed_module).__name__}."
+            )
+        wrapped_component = packed_module.wrapped_component
+        if not isinstance(wrapped_component, PackedBaseComponent):
+            raise TypeError(
+                f"{packed_module} wraps a {type(wrapped_component).__name__}, "
+                "expected a PackedBaseComponent."
+            )
+        try:
+            dense_component = wrapped_component.to_dense_module()
+        except NotImplementedError as error:
+            raise NotImplementedError(
+                f"Cannot convert {packed_module}: {error}"
+            ) from error
+        dense_module = cls(
+            dense_component, packed_module.context_dim, packed_module._config
+        ).to(next(dense_component.parameters()))
+        dense_module._load_context_mixer_state(packed_module)
+        return dense_module
+
+    def to_packed_module(self) -> "PackedResidualWithContext":
+        """Construct a PackedResidualWithContext equivalent to this instance.
+
+        Returns:
+            A new `PackedResidualWithContext` with weights copied from this
+            instance, including an automatically converted wrapped component.
+        """
+        return PackedResidualWithContext.from_dense_module(self)
+
     @override
     def forward(
         self,
@@ -415,6 +593,11 @@ class ResidualWithContext(_ContextConditionedResidualMixer):
 class PackedResidualWithContext(_ContextConditionedResidualMixer, PackedBaseComponent):
     """Wraps a packed module with adaptive normalisation, gating, and a residual
     connection.
+
+    Build from a `ResidualWithContext` instance via `from_dense_module`, or
+    convert an instance of this class via `to_dense_module` - both convert the
+    wrapped component automatically, and raise `NotImplementedError` if it has
+    no unambiguous packed equivalent.
     """
 
     def __init__(
@@ -439,6 +622,52 @@ class PackedResidualWithContext(_ContextConditionedResidualMixer, PackedBaseComp
                 "ResidualWithContext instead."
             )
         super().__init__(wrapped_component, context_dim, config)
+
+    @classmethod
+    # Narrower than BaseComponent's signature: only ResidualWithContext is valid.
+    def from_dense_module(  # pyright: ignore[reportIncompatibleMethodOverride]
+        cls, dense_module: "ResidualWithContext"
+    ) -> "PackedResidualWithContext":
+        """Construct a PackedResidualWithContext from a ResidualWithContext,
+        converting the wrapped component automatically.
+
+        Args:
+            dense_module: Source `ResidualWithContext` instance.
+
+        Returns:
+            A new `PackedResidualWithContext` with weights copied from
+            `dense_module`, including an automatically converted wrapped
+            component.
+
+        Raises:
+            TypeError: If `dense_module` is not a `ResidualWithContext`.
+            NotImplementedError: If `dense_module`'s wrapped component has no
+                unambiguous packed equivalent.
+        """
+        if not isinstance(dense_module, ResidualWithContext):
+            raise TypeError(
+                f"Expected a ResidualWithContext, got {type(dense_module).__name__}."
+            )
+        try:
+            packed_component = dense_module.wrapped_component.to_packed_module()
+        except NotImplementedError as error:
+            raise NotImplementedError(
+                f"Cannot convert {dense_module}: {error}"
+            ) from error
+        packed_module = cls(
+            packed_component, dense_module.context_dim, dense_module._config
+        ).to(next(packed_component.parameters()))
+        packed_module._load_context_mixer_state(dense_module)
+        return packed_module
+
+    def to_dense_module(self) -> "ResidualWithContext":
+        """Construct a ResidualWithContext equivalent to this instance.
+
+        Returns:
+            A new `ResidualWithContext` with weights copied from this
+            instance, including an automatically converted wrapped component.
+        """
+        return ResidualWithContext.from_packed_module(self)
 
     @override
     def forward(
