@@ -82,3 +82,29 @@ class BiasAttentionConfig:
     bias_bias: bool = False
     gate_bias: bool = False
     bias_attention_mode: AttentionBiasModeEnum = AttentionBiasModeEnum.triton
+
+
+@dataclass(frozen=True)
+class PackedBiasAttentionConfig:
+    """Configuration for packed bias attention modules.
+
+    Args:
+        nheads: Number of attention heads.
+        head_dim: Dimension of each attention head.
+        pre_norm_type: Type of normalization to apply before attention. Can be "layer",
+            "rms", or None. Default is "rms".
+        pre_norm_bias_type: Type of normalization to apply to bias before attention.
+        qkv_bias: Whether to include bias in the QKV linear layer.
+        out_bias: Whether to include bias in the output linear layer.
+        bias_bias: Whether to include bias in the bias linear layer.
+        gate_bias: Whether to include bias in the gate linear layer.
+    """
+
+    nheads: int = 8
+    head_dim: int = 32
+    pre_norm_type: Literal["layer", "rms"] | None = "rms"
+    pre_norm_bias_type: Literal["layer", "rms"] | None = "rms"
+    qkv_bias: bool = False
+    out_bias: bool = False
+    bias_bias: bool = False
+    gate_bias: bool = False

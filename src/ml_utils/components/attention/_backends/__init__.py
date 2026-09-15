@@ -5,13 +5,19 @@ Generally all aspects that would be of interest are re-exported to attention/__i
 """
 
 from enum import StrEnum
-from typing import Protocol
+from typing import Protocol, cast
 
 import torch as th
 
 from ._utils import FlashAttentionKWArgs
+from .sdpa_bias import sdpa_bias_attention
 from .torch_flash_interface import torch_flash_attention_interface
 from .triton_bias import bias_flash_attention, math_bias_attention
+from .triton_packed_bias import (
+    pack_bias_matrix,
+    packed_dense_bias_attention,
+    packed_full_bias_attention,
+)
 
 try:
     from .flash_attention import common_flash_attention_interface
@@ -28,6 +34,7 @@ except ImportError:
 class AttentionBiasModeEnum(StrEnum):
     math = "math"
     triton = "triton"
+    sdpa = "sdpa"
 
 
 class AttentionBiasFunctionInterface(Protocol):
@@ -55,15 +62,20 @@ def select_bias_attention_function(
 
     Args:
         bias_attention_mode: Mode used to select the bias attention function.
-            'math' or 'triton' are only supported methods.
+            'math', 'triton', or 'sdpa' are supported methods.
 
     Returns:
-        A bias attention function with the same functional interface as bias_flash_attention.
+        A bias attention function with the same functional interface as
+        bias_flash_attention.
     """
     if bias_attention_mode == AttentionBiasModeEnum.triton:
         return bias_flash_attention
     if bias_attention_mode == AttentionBiasModeEnum.math:
         return math_bias_attention
+    if bias_attention_mode == AttentionBiasModeEnum.sdpa:
+        # th.compiler.disable's overloaded stub makes the decorated function's
+        # inferred type wider than a plain callable; it is one at runtime.
+        return cast("AttentionBiasFunctionInterface", sdpa_bias_attention)
     raise ValueError(f"Invalid bias attention mode: {bias_attention_mode}. ")
 
 
@@ -73,6 +85,10 @@ __all__ = [
     "bias_flash_attention",
     "common_flash_attention_interface",
     "math_bias_attention",
+    "pack_bias_matrix",
+    "packed_dense_bias_attention",
+    "packed_full_bias_attention",
+    "sdpa_bias_attention",
     "select_bias_attention_function",
     "torch_flash_attention_interface",
 ]

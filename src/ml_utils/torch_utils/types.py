@@ -21,6 +21,7 @@ MaskTensor: TypeAlias = jt.Bool[th.Tensor, "batch_size length"]
 
 # Multi-head attention-specific types
 PackedMHATensor: TypeAlias = jt.Float[th.Tensor, "packed_length nheads features"]
+PackedBiasTensor: TypeAlias = jt.Float[th.Tensor, "total_pairs nheads"]
 PackedKVTensor: TypeAlias = jt.Float[th.Tensor, "packed_length 2 nheads features"]
 PackedQKVTensor: TypeAlias = jt.Float[th.Tensor, "packed_length 3 nheads features"]
 

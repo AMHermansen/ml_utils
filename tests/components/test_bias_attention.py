@@ -1,7 +1,12 @@
+from collections.abc import Callable
+
 import pytest
 import torch as th
 
-from ml_utils.components.attention._backends import bias_flash_attention
+from ml_utils.components.attention._backends import (
+    bias_flash_attention,
+    sdpa_bias_attention,
+)
 from ml_utils.components.attention._backends import (
     math_bias_attention as _ref_attention,
 )
@@ -19,13 +24,16 @@ def _cosine_similarity(x: th.Tensor, y: th.Tensor) -> th.Tensor:
     return (x * y).sum() / (x.norm() * y.norm() + 1e-8)
 
 
+@pytest.mark.parametrize("backend", [bias_flash_attention, sdpa_bias_attention])
 @pytest.mark.parametrize("dtype", [th.float16, th.bfloat16])
-def test_bias_flash_attention_matches_math_reference(dtype: th.dtype) -> None:
-    """Lenient sanity check that the Triton kernel agrees with the math reference.
+def test_bias_flash_attention_matches_math_reference(
+    backend: Callable[..., th.Tensor], dtype: th.dtype
+) -> None:
+    """Lenient sanity check that a backend agrees with the math reference.
 
     Uses a single fixed, well-conditioned random example (not Hypothesis-fuzzed
     degenerate edge cases) with a generous cosine-similarity tolerance. This is a
-    smoke test that the Triton implementation is basically correct, not a tight
+    smoke test that the implementation is basically correct, not a tight
     numerical certification.
     """
     if not CUDA_AVAILABLE:
@@ -52,7 +60,7 @@ def test_bias_flash_attention_matches_math_reference(dtype: th.dtype) -> None:
 
     q2, k2, v2, bias2 = _copy(q), _copy(k), _copy(v), _copy(bias)
 
-    out_flash = bias_flash_attention(q2, k2, v2, bias2, mask)
+    out_flash = backend(q2, k2, v2, bias2, mask)
     out_ref = _ref_attention(q, k, v, bias, mask)
 
     assert th.isfinite(out_flash).all()

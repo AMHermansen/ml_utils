@@ -1,6 +1,4 @@
-from collections.abc import Callable
 from functools import partial
-from typing import TypeAlias
 
 import torch as th
 from einops.layers.torch import Rearrange
@@ -11,21 +9,13 @@ from ml_utils.components.attention import (
     AttentionBiasModeEnum,
     select_bias_attention_function,
 )
+from ml_utils.components.attention.attention_config import BiasAttentionConfig
 from ml_utils.components.base import BaseComponent
 from ml_utils.components.utils import instantiate_norm_layer
 from ml_utils.torch_utils.types import (
     BatchedMatrixTensor,
 )
 from ml_utils.utils import default, exists
-
-from .attention_config import BiasAttentionConfig
-
-ScoreModSignature: TypeAlias = Callable[
-    [th.Tensor, th.Tensor, th.Tensor, th.Tensor, th.Tensor], th.Tensor
-]
-MaskFuncSignature: TypeAlias = Callable[
-    [th.Tensor, th.Tensor, th.Tensor, th.Tensor], th.Tensor
-]
 
 
 class SelfAttentionBias(BaseComponent):
@@ -48,7 +38,7 @@ class SelfAttentionBias(BaseComponent):
         bias_features: int,
         config: BiasAttentionConfig | None = None,
     ):
-        """Initialize PackedSelfAttentionBias.
+        """Initialize SelfAttentionBias.
 
         Args:
             in_features: Number of input features.

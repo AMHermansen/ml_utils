@@ -26,9 +26,7 @@ LN2_REC = tl.constexpr(1.4426950408889634)
 LN2 = tl.constexpr(0.6931471805599453)
 
 
-# ── Autotune helpers ────────────────────────────────────────────────────────
-
-
+# Autotune helpers
 def _fwd_configs():
     return [
         triton.Config({"BLOCK_M": BM, "BLOCK_N": BN}, num_stages=s, num_warps=w)
@@ -68,9 +66,7 @@ def _prune_configs(configs, named_args, **kwargs):
     return safe or [min(configs, key=_est)]
 
 
-# ── Triton Kernels ──────────────────────────────────────────────────────────
-
-
+# Triton Kernels
 @triton.autotune(
     configs=_fwd_configs(),
     key=["BUCKET_Q", "BUCKET_K", "BLOCK_D"],
@@ -688,6 +684,7 @@ def _flash_attn_forward(
 
     def grid(args):
         return (triton.cdiv(sq, args["BLOCK_M"]) * b * h,)
+
     _attn_fwd[grid](
         q,
         k,
@@ -811,6 +808,7 @@ def _flash_attn_backward(
 
     def dkdv_grid(args):
         return (triton.cdiv(sk, args["BLOCK_N"]) * b * h,)
+
     _attn_bwd_dkdv[dkdv_grid](
         q,
         k,
@@ -874,6 +872,7 @@ def _flash_attn_backward(
 
     def dq_grid(args):
         return (triton.cdiv(sq, args["BLOCK_M"]) * b * h,)
+
     _attn_bwd_dq[dq_grid](
         q,
         k,
@@ -1088,16 +1087,16 @@ def bias_flash_attention(
     """Flash attention with an optional per-head additive bias and/or mask.
 
     Args:
-        q:        Query  (B, N,  H, D).  D must be a power of 2, ≥ 16.
-        k:        Key    (B, Nk, H, D).
-        v:        Value  (B, Nk, H, D).
-        bias:     Additive attention bias broadcastable to (B, H, N, Nk).
-                  Differentiable; receives gradients during backward.
-        mask:     Boolean mask broadcastable to (B, H, N, Nk).
-                  True  = attend, False = ignore (−inf logit, zero weight).
-                  Accepted shapes: (Sq, Sk), (B, Sq, Sk), (B, H, Sq, Sk).
-                  Applied directly inside the Triton kernel — no pre-fusion
-                  into the bias is performed.  No gradient flows through mask.
+        q: Query  (B, N,  H, D).  D must be a power of 2, ≥ 16.
+        k: Key    (B, Nk, H, D).
+        v: Value  (B, Nk, H, D).
+        bias: Additive attention bias broadcastable to (B, H, N, Nk).
+            Differentiable; receives gradients during backward.
+        mask: Boolean mask broadcastable to (B, H, N, Nk).
+            True  = attend, False = ignore (−inf logit, zero weight).
+            Accepted shapes: (Sq, Sk), (B, Sq, Sk), (B, H, Sq, Sk).
+            Applied directly inside the Triton kernel — no pre-fusion
+            into the bias is performed.  No gradient flows through mask.
         sm_scale: Pre-softmax scale factor; defaults to 1 / sqrt(D).
 
     Returns:
@@ -1121,12 +1120,12 @@ def math_bias_attention(
     bias_flash_attention.  Useful for unit-testing and numerical comparison.
 
     Args:
-        q:        Query  (B, N,  H, D).
-        k:        Key    (B, Nk, H, D).
-        v:        Value  (B, Nk, H, D).
-        bias:     Additive attention bias broadcastable to (B, H, N, Nk).
-        mask:     Boolean mask broadcastable to (B, H, N, Nk).
-                  True = attend, False = ignore.
+        q: Query  (B, N,  H, D).
+        k: Key    (B, Nk, H, D).
+        v: Value  (B, Nk, H, D).
+        bias: Additive attention bias broadcastable to (B, H, N, Nk).
+        mask: Boolean mask broadcastable to (B, H, N, Nk).
+            True = attend, False = ignore.
         sm_scale: Pre-softmax scale; defaults to 1 / sqrt(D).
 
     Returns:
