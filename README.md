@@ -47,6 +47,62 @@ uv add "ml-utils[flash-attn] @ git+https://github.com/AMHermansen/ml_utils"
 
 ### Neural network components (`ml_utils.components`)
 
+#### Dense vs. packed components
+
+Components that process sequences come in two flavors: dense (`BaseComponent`,
+batched `(batch_size, length, ...)` tensors) and packed (`PackedBaseComponent`,
+flat `(total_tokens, ...)` tensors plus `cu_seqlens`). Where a dense and a
+packed variant of the same component both exist, they are always two separate
+classes - never one class with a mode switch between the two incompatible
+signatures. Explicit is better than implicit: a caller should never wonder
+whether a given call will silently produce the wrong shape.
+
+Where a dense and packed pair share the same weight layout, you can convert
+between existing (e.g. already-trained) instances instead of retraining:
+
+```python
+from ml_utils.components import PackedSwiGLUMLP, SwiGLUMLP
+
+dense = SwiGLUMLP(in_features=256)
+
+# Explicit: build the specific class you want from a sibling instance.
+packed = PackedSwiGLUMLP.from_dense_module(dense)
+dense_again = SwiGLUMLP.from_packed_module(packed)
+
+# Automatic: ask an instance for its own equivalent, when unambiguous.
+packed = dense.to_packed_module()
+```
+
+Support is opt-in per class - calling either method on a class with no
+sibling (or an ambiguous one, i.e. more than one valid counterpart) raises
+`NotImplementedError`. Wrapper components (`Residual`/`PackedResidual`,
+`ResidualWithContext`/`PackedResidualWithContext`) convert their wrapped
+component automatically via the same mechanism, so the same
+`NotImplementedError` propagates (with context) if that wrapped component
+can't be converted.
+
+Some components have more than one sibling that isn't a dense/packed
+counterpart - `SelfAttentionBias` has two packed siblings:
+`PackedSelfAttentionBiasDense` (dense bias) and `PackedSelfAttentionBiasFull`
+(packed bias). `from_equivalent_module` is the general name for this: by
+default it just delegates to `from_dense_module`/`from_packed_module`, so most
+classes get it for free; the two packed siblings here override it to also
+accept each other directly, falling back to the default for the dense case.
+All three are directly createable from one another:
+
+```python
+from ml_utils.components.attention import (
+    PackedSelfAttentionBiasDense,
+    PackedSelfAttentionBiasFull,
+    SelfAttentionBias,
+)
+
+dense = SelfAttentionBias(in_features=256, bias_features=32)
+packed_dense = PackedSelfAttentionBiasDense.from_dense_module(dense)
+packed_full = PackedSelfAttentionBiasFull.from_equivalent_module(packed_dense)
+dense_again = packed_full.to_dense_module()
+```
+
 #### Multi-layer perceptron (MLP)
 
 ```python
@@ -155,6 +211,53 @@ encoder = TransformerEncoder(
 
 # x: packed (total_tokens, 256), cu_seqlens: (batch+1,), context: (batch, 64)
 x_out, cu_out, max_out = encoder(x, cu_seqlens, max_seqlen, context=context)
+```
+
+#### Bias Transformer Encoder
+
+Transformer encoders whose attention uses an additive bias (e.g. pairwise
+features) instead of - or alongside - a boolean mask. Like the packed
+self-attention-with-bias classes they're built on, there are three flavors:
+`BiasTransformerEncoder` (dense/batched q/k/v and bias),
+`PackedBiasTransformerEncoderDense` (packed q/k/v, dense bias), and
+`PackedBiasTransformerEncoderFull` (packed q/k/v, packed bias via
+`pack_bias_matrix`). All three, and their per-layer blocks, convert to/from
+each other via `from_dense_module`/`to_dense_module`/`from_packed_module`/
+`to_packed_module`/`from_equivalent_module` (see "Dense vs. packed
+components" above).
+
+```python
+from ml_utils.components import BiasTransformerEncoder, BiasTransformerEncoderConfig
+
+encoder = BiasTransformerEncoder(
+    in_features=256,
+    bias_features=32,
+    config=BiasTransformerEncoderConfig(num_layers=6),
+    context_dim=64,  # 0 to disable conditioning
+)
+
+# x: (batch, seq, 256), bias: (batch, seq, seq, 32), mask: (batch, seq)
+out = encoder(x, bias, mask=mask, context=context)
+```
+
+```python
+from ml_utils.components import (
+    PackedBiasTransformerEncoderDense,
+    PackedBiasTransformerEncoderConfig,
+)
+
+packed_encoder = PackedBiasTransformerEncoderDense(
+    in_features=256,
+    bias_features=32,
+    config=PackedBiasTransformerEncoderConfig(num_layers=6),
+)
+
+# x: packed (total_tokens, 256), cu_seqlens: (batch+1,), bias: (batch, seq, seq, 32)
+out = packed_encoder(x, cu_seqlens, bias, max_seqlen=max_len)
+
+# PackedBiasTransformerEncoderFull takes a packed bias (from pack_bias_matrix)
+# instead, and both packed encoders convert to/from the dense one above.
+dense_again = packed_encoder.to_dense_module()
 ```
 
 #### Residual wrappers
