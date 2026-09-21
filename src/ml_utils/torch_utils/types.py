@@ -14,6 +14,10 @@ GeneralUnpackedTensor: TypeAlias = jt.Float[
 PackedTensor: TypeAlias = jt.Float[th.Tensor, " packed_length features"]
 BatchSequenceTensor: TypeAlias = jt.Float[th.Tensor, " batch_size length features"]
 BatchedMatrixTensor: TypeAlias = jt.Float[th.Tensor, " batch_size length length dim"]
+EmbeddingBatchTensor: TypeAlias = jt.Float[th.Tensor, " batch_size features"]
+MultiViewEmbeddingTensor: TypeAlias = jt.Float[
+    th.Tensor, "*leading batch_size features"
+]
 
 CulensTensor: TypeAlias = jt.Int[th.Tensor, " batch_size+1"]
 MaskTensor: TypeAlias = jt.Bool[th.Tensor, "batch_size length"]

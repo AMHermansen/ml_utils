@@ -499,6 +499,82 @@ class MyModel(LightningModule):
 ```
 
 
+### Distribution regularization (`ml_utils.regularization`)
+
+SIGReg/KerJEPA/SphereJEPA-family anti-collapse regularizers for SSL/JEPA-style
+training: penalize a batch of embeddings for deviating from a target latent
+distribution (isotropic Gaussian, multivariate Laplace, or uniform on the
+hypersphere), used alongside a prediction loss. `DistributionRegularizer` is
+the shared interface (`forward(proj) -> scalar`); regularizers are built via
+`construct_*` classmethods rather than directly:
+
+- **`SlicedEppsPulley.construct_sigreg()` / `.construct_laplace_sigreg()` /
+  `.construct_hypersphere_sigreg()`**: sliced Epps-Pulley
+  characteristic-function test - random Cramer-Wold projections of the
+  embeddings, compared against the target's characteristic function via
+  trapezoidal quadrature (`construct_sigreg` reproduces LeJEPA's SIGReg
+  exactly).
+- **`KernelSteinDiscrepancy.construct_ksd()`**: Kernel Stein Discrepancy - a
+  Stein-kernel U-statistic over the full embedding batch, using the target's
+  score function and a Gaussian or inverse-multiquadric kernel (KerJEPA).
+- **`HeatKernelSteinDiscrepancy.construct_heat_ksd()`**: Kernel Stein
+  Discrepancy against uniform-on-hypersphere, using a spectral heat kernel on
+  `S^{in_features-1}` (SphereJEPA). Operates on pairwise cosine similarities
+  rather than a Euclidean score function, so it only supports hypersphere
+  targets.
+
+`forward` takes a `(*leading, batch_size, in_features)` tensor - `*leading` is
+zero or more independent "replicate" axes (e.g. a per-view axis; a plain 2D
+`(batch_size, in_features)` call works directly) - and computes the divergence
+per leading-dim slice before averaging.
+
+```python
+from ml_utils.regularization import SlicedEppsPulley
+
+regularizer = SlicedEppsPulley.construct_sigreg(in_features=256)
+embeddings = model(batch)                        # (num_views, batch_size, 256) or (batch_size, 256)
+reg_loss = regularizer(embeddings)                # scalar, unweighted, averaged over leading dims
+loss = lambda_weight * reg_loss + (1 - lambda_weight) * prediction_loss
+```
+
+KSD, with the default Gaussian target and Gaussian kernel:
+
+```python
+from ml_utils.regularization import KernelSteinDiscrepancy
+
+regularizer = KernelSteinDiscrepancy.construct_ksd(in_features=256)
+reg_loss = regularizer(embeddings)
+```
+
+KSD with a Laplace target and an inverse-multiquadric kernel (direct
+construction, bypassing the classmethod's defaults):
+
+```python
+from ml_utils.regularization import InverseMultiquadricKernel, KernelSteinDiscrepancy, laplace_score
+
+regularizer = KernelSteinDiscrepancy(
+    in_features=256,
+    kernel=InverseMultiquadricKernel(alpha=1.0, beta=1.0),
+    score_fn=laplace_score(scale=1.0),
+)
+reg_loss = regularizer(embeddings)
+```
+
+Uniform-on-hypersphere, either via sliced Epps-Pulley or the heat-kernel KSD.
+Both normalize embeddings onto the sphere internally - callers pass raw
+embeddings, not pre-normalized ones. `construct_hypersphere_sigreg`'s
+characteristic function is approximated as `N(0, 1/dim)` above 256 dimensions
+(the exact Bessel-function formula overflows in float64 well before that):
+
+```python
+from ml_utils.regularization import HeatKernelSteinDiscrepancy, SlicedEppsPulley
+
+regularizer = SlicedEppsPulley.construct_hypersphere_sigreg(in_features=256)
+# or: HeatKernelSteinDiscrepancy.construct_heat_ksd(in_features=256)
+reg_loss = regularizer(embeddings)  # embeddings need not be pre-normalized
+```
+
+
 ## Development
 
 The project uses [`uv`](https://github.com/astral-sh/uv) for dependency management.
