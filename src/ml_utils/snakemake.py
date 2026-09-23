@@ -167,6 +167,7 @@ def add_checkpoint_command(
     mode: str = "min",
     filename: str = "{epoch:02d}",
     save_top_k: int = 3,
+    save_last: str = "true",
     **kwargs,
 ) -> str:
     """Builds a Snakemake command string adding a ModelCheckpoint callback.
@@ -195,6 +196,7 @@ def add_checkpoint_command(
         mode=mode,
         filename=filename,
         save_top_k=save_top_k,
+        save_last=save_last,
         **kwargs,
     )
 
