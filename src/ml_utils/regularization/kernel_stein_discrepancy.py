@@ -125,19 +125,39 @@ class KernelSteinDiscrepancy(DistributionRegularizer):
     def __init__(
         self,
         in_features: int,
-        kernel: GaussianKernel | InverseMultiquadricKernel | None = None,
-        score_fn: Callable[[Tensor], Tensor] | None = None,
+        kernel: GaussianKernel | InverseMultiquadricKernel,
+        score_fn: Callable[[Tensor], Tensor],
     ) -> None:
         """Initialize KernelSteinDiscrepancy.
 
         Args:
             in_features: Embedding dimensionality.
-            kernel: Stein kernel. If None defaults to `GaussianKernel`.
+            kernel: Stein kernel.
             score_fn: Target's score function, `grad_x log p(x)`.
         """
         super().__init__(in_features)
-        self._kernel = default(kernel, GaussianKernel())
-        self._score_fn = default(score_fn, gaussian_score())
+        self._kernel = kernel
+        self._score_fn = score_fn
+
+    @classmethod
+    def construct_gaussian_ksd(
+        cls,
+        in_features: int,
+    ) -> KernelSteinDiscrepancy:
+        """Kernel Stein Discrepancy against an isotropic Gaussian (KerJEPA).
+
+        Args:
+            in_features: Embedding dimensionality.
+
+        Returns:
+            A `KernelSteinDiscrepancy` regularizer using the default
+            `GaussianKernel` and Gaussian score function.
+        """
+        return cls(
+            in_features=in_features, 
+            kernel=GaussianKernel(), 
+            score_fn=gaussian_score(),
+        )
 
     @override
     def forward(
