@@ -1,7 +1,11 @@
 from ._backends import (
-    AttentionBiasModeEnum,
+    BIAS_ATTENTION_BACKEND_ENV_VAR,
+    BIAS_ATTENTION_BACKEND_OVERRIDE_ENV_VAR,
+    AttentionBiasMode,
     FlashAttentionKWArgs,
+    bias_flash_attention,
     common_flash_attention_interface,
+    math_bias_attention,
     pack_bias_matrix,
     select_bias_attention_function,
     torch_flash_attention_interface,
@@ -21,7 +25,9 @@ from .self_attention_bias import (
 )
 
 __all__ = [
-    "AttentionBiasModeEnum",
+    "BIAS_ATTENTION_BACKEND_ENV_VAR",
+    "BIAS_ATTENTION_BACKEND_OVERRIDE_ENV_VAR",
+    "AttentionBiasMode",
     "BiasAttentionConfig",
     "CrossAttentionConfig",
     "FlashAttentionKWArgs",
@@ -32,7 +38,9 @@ __all__ = [
     "PackedSelfAttentionBiasFull",
     "SelfAttentionBias",
     "SelfAttentionConfig",
+    "bias_flash_attention",
     "common_flash_attention_interface",
+    "math_bias_attention",
     "pack_bias_matrix",
     "select_bias_attention_function",
     "torch_flash_attention_interface",

@@ -1,8 +1,8 @@
 import pytest
 import torch as th
 
+import ml_utils.env_backend as env_backend_module
 from ml_utils.components.attention import (
-    AttentionBiasModeEnum,
     BiasAttentionConfig,
     PackedBiasAttentionConfig,
     PackedSelfAttentionBiasDense,
@@ -15,7 +15,17 @@ from ml_utils.torch_utils.packing import pack_tensor
 CUDA_AVAILABLE = th.cuda.is_available()
 DEVICE = "cuda" if CUDA_AVAILABLE else "cpu"
 
+BIAS_ATTENTION_BACKEND_ENV_VAR = "ML_UTILS_BIAS_ATTENTION_BACKEND"
+BIAS_ATTENTION_BACKEND_OVERRIDE_ENV_VAR = "ML_UTILS_BIAS_ATTENTION_BACKEND_OVERRIDE"
+
 th.manual_seed(0)
+
+
+@pytest.fixture(autouse=True)
+def _clear_bias_attention_backend_env_vars(monkeypatch: pytest.MonkeyPatch) -> None:
+    env_backend_module._logged_env_vars.clear()
+    monkeypatch.delenv(BIAS_ATTENTION_BACKEND_ENV_VAR, raising=False)
+    monkeypatch.delenv(BIAS_ATTENTION_BACKEND_OVERRIDE_ENV_VAR, raising=False)
 
 
 def _cosine_similarity(x: th.Tensor, y: th.Tensor) -> th.Tensor:
@@ -100,9 +110,7 @@ def test_packed_self_attention_bias_full_matches_dense_module() -> None:
     out_dense = dense_module(x_dense, bias_dense, mask)
     cu_seqlens, x_packed = pack_tensor(mask, x_dense)
     packed_bias = pack_bias_matrix(bias_dense, cu_seqlens)
-    out_packed = packed_module(
-        x_packed, cu_seqlens, packed_bias, max_seqlen=max_seqlen
-    )
+    out_packed = packed_module(x_packed, cu_seqlens, packed_bias, max_seqlen=max_seqlen)
 
     _, out_dense_packed = pack_tensor(mask, out_dense)
     assert _cosine_similarity(out_packed, out_dense_packed) > 0.99
@@ -216,7 +224,7 @@ def test_packed_self_attention_bias_from_dense_module_rejects_wrong_config_type(
         BiasAttentionConfig(
             nheads=nheads,
             head_dim=head_dim,
-            bias_attention_mode=AttentionBiasModeEnum.math,
+            bias_attention_mode="math",
         ),
     ).to(DEVICE)
 

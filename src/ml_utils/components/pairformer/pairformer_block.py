@@ -4,7 +4,7 @@ import torch as th
 from torch import nn
 
 from ml_utils.components import SwiGLUMLP
-from ml_utils.components.attention import AttentionBiasModeEnum, SelfAttentionBias
+from ml_utils.components.attention import AttentionBiasMode, SelfAttentionBias
 from ml_utils.components.swiglu import SwiGLUBackends
 from ml_utils.components.utils import instantiate_norm_layer
 from ml_utils.components.wrapper.residual import Residual, ResidualConfig
@@ -179,7 +179,7 @@ class PairFormerBlock(nn.Module):
         self.pair_mlp.wrapped_component.swiglu_backend = swiglu_backend
 
     @property
-    def attention_bias_mode(self) -> AttentionBiasModeEnum:
+    def attention_bias_mode(self) -> AttentionBiasMode:
         """Current attention bias backend (warns if ambiguous across sub-modules)."""
         assert isinstance(self.single_attention.wrapped_component, SelfAttentionBias)
         assert isinstance(
@@ -197,7 +197,7 @@ class PairFormerBlock(nn.Module):
         return self.single_attention.wrapped_component.attention_bias_mode
 
     @attention_bias_mode.setter
-    def attention_bias_mode(self, attention_bias_mode: AttentionBiasModeEnum) -> None:
+    def attention_bias_mode(self, attention_bias_mode: AttentionBiasMode) -> None:
         assert isinstance(self.single_attention.wrapped_component, SelfAttentionBias)
         assert isinstance(
             self.triangle_attention_ending.wrapped_component, TriangleAttention

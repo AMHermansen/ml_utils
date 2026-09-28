@@ -1,19 +1,33 @@
+import logging
+
 import pytest
 import torch as th
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
+import ml_utils.env_backend as env_backend_module
 from ml_utils.components.base import PackedBaseComponent
 from ml_utils.components.swiglu import (
     PackedSwiGLUMLP,
     SwiGLU,
     SwiGLUMLP,
     SwiGLUMLPConfig,
+    swish_gated_linear_unit,
 )
 from tests.helpers import float_tensors
 
 CUDA_AVAILABLE = th.cuda.is_available()
 DEVICE = th.device("cuda") if CUDA_AVAILABLE else th.device("cpu")
+
+SWIGLU_BACKEND_ENV_VAR = "ML_UTILS_SWIGLU_BACKEND"
+SWIGLU_BACKEND_OVERRIDE_ENV_VAR = "ML_UTILS_SWIGLU_BACKEND_OVERRIDE"
+
+
+@pytest.fixture(autouse=True)
+def _clear_swiglu_backend_env_vars(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv(SWIGLU_BACKEND_ENV_VAR, raising=False)
+    monkeypatch.delenv(SWIGLU_BACKEND_OVERRIDE_ENV_VAR, raising=False)
+    env_backend_module._logged_env_vars.clear()
 
 
 def _select_tolerances(dtype):
@@ -240,3 +254,62 @@ def test_swiglu_mlp_from_equivalent_module_delegates_to_from_packed_module():
     dense = SwiGLUMLP.from_equivalent_module(packed)
 
     assert th.equal(dense(x), packed.wrapped_component(x))
+
+
+def test_swiglu_backend_defaults_preserved_when_env_vars_unset():
+    assert SwiGLU().swiglu_backend == "triton"
+    assert SwiGLUMLPConfig().backend is None
+    assert SwiGLUMLP(16, SwiGLUMLPConfig()).swiglu_backend == "triton"
+    x = th.randn(4, 8)
+    assert th.equal(
+        swish_gated_linear_unit(x), swish_gated_linear_unit(x, backend="math")
+    )
+
+
+def test_swiglu_backend_env_var_applies_only_when_unset(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setenv(SWIGLU_BACKEND_ENV_VAR, "math")
+
+    assert SwiGLU().swiglu_backend == "math"
+    assert SwiGLU(backend="triton").swiglu_backend == "triton"
+
+    assert SwiGLUMLP(16, SwiGLUMLPConfig()).swiglu_backend == "math"
+    assert SwiGLUMLP(16, SwiGLUMLPConfig(backend="triton")).swiglu_backend == "triton"
+
+
+def test_swiglu_backend_override_env_var_wins_even_over_explicit_value(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setenv(SWIGLU_BACKEND_OVERRIDE_ENV_VAR, "math")
+
+    module = SwiGLU(backend="triton")
+    assert module.swiglu_backend == "math"
+
+    module.swiglu_backend = "triton"
+    assert module.swiglu_backend == "math"
+
+    assert SwiGLUMLP(16, SwiGLUMLPConfig(backend="triton")).swiglu_backend == "math"
+
+
+def test_swiglu_logs_env_var_usage_once_via_its_own_logger(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+):
+    monkeypatch.setenv(SWIGLU_BACKEND_ENV_VAR, "math")
+
+    with caplog.at_level(logging.INFO, logger="SwiGLU"):
+        SwiGLU()
+        SwiGLU()  # Second instance with the identical outcome must not log again.
+
+    swiglu_records = [record for record in caplog.records if record.name == "SwiGLU"]
+    assert len(swiglu_records) == 1
+    assert SWIGLU_BACKEND_ENV_VAR in swiglu_records[0].message
+
+
+def test_swiglu_does_not_log_when_backend_set_explicitly(
+    caplog: pytest.LogCaptureFixture,
+):
+    with caplog.at_level(logging.INFO, logger="SwiGLU"):
+        SwiGLU(backend="math")
+
+    assert [record for record in caplog.records if record.name == "SwiGLU"] == []

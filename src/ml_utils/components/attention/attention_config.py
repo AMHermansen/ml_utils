@@ -1,7 +1,7 @@
 from dataclasses import dataclass, field
 from typing import Literal
 
-from ._backends import AttentionBiasModeEnum, FlashAttentionKWArgs
+from ._backends import AttentionBiasMode, FlashAttentionKWArgs
 
 
 @dataclass(frozen=True)
@@ -70,7 +70,11 @@ class BiasAttentionConfig:
         out_bias: Whether to include bias in the output linear layer.
         bias_bias: Whether to include bias in the bias linear layer.
         gate_bias: Whether to include bias in the gate linear layer.
-        bias_attention_mode: Mode for applying bias in attention.
+        bias_attention_mode: Mode for applying bias in attention. If None,
+            resolves via the `ML_UTILS_BIAS_ATTENTION_BACKEND` environment
+            variable, falling back to "math" if that is also unset.
+            `ML_UTILS_BIAS_ATTENTION_BACKEND_OVERRIDE` always wins over this
+            field when set. See `select_bias_attention_function`.
     """
 
     nheads: int = 8
@@ -81,7 +85,7 @@ class BiasAttentionConfig:
     out_bias: bool = False
     bias_bias: bool = False
     gate_bias: bool = False
-    bias_attention_mode: AttentionBiasModeEnum = AttentionBiasModeEnum.triton
+    bias_attention_mode: AttentionBiasMode | None = None
 
 
 @dataclass(frozen=True)

@@ -5,7 +5,7 @@ import torch as th
 from torch import nn
 from typing_extensions import override
 
-from ml_utils.components.attention import AttentionBiasModeEnum
+from ml_utils.components.attention import AttentionBiasMode
 from ml_utils.components.base import BaseComponent
 from ml_utils.components.swiglu import SwiGLUBackends
 from ml_utils.torch_utils.types import BatchedMatrixTensor, BatchSequenceTensor
@@ -137,7 +137,7 @@ class BiasTransformerEncoder(BaseComponent):
         return dense_module
 
     @property
-    def attention_bias_mode(self) -> AttentionBiasModeEnum:
+    def attention_bias_mode(self) -> AttentionBiasMode:
         # Type checker only assumes that self._layers is a ModuleList[Module].
         # And gets confused that non-Module attributes may not exist.
         assert all(
@@ -147,7 +147,7 @@ class BiasTransformerEncoder(BaseComponent):
         return self._layers[0].attention_bias_mode  # type: ignore
 
     @attention_bias_mode.setter
-    def attention_bias_mode(self, mode: AttentionBiasModeEnum) -> None:
+    def attention_bias_mode(self, mode: AttentionBiasMode) -> None:
         for layer in self._layers:
             layer.attention_bias_mode = mode  # type: ignore
 

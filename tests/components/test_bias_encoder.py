@@ -1,7 +1,7 @@
 import pytest
 import torch as th
 
-from ml_utils.components.attention import AttentionBiasModeEnum, BiasAttentionConfig
+from ml_utils.components.attention import BiasAttentionConfig
 from ml_utils.components.transformer import (
     BiasTransformerEncoder,
     BiasTransformerEncoderBlock,
@@ -16,7 +16,7 @@ def _math_block_config() -> BiasTransformerEncoderBlockConfig:
     # math backend runs on CPU; triton (the default) requires CUDA.
     return BiasTransformerEncoderBlockConfig(
         attention_config=BiasAttentionConfig(
-            nheads=2, head_dim=8, bias_attention_mode=AttentionBiasModeEnum.math
+            nheads=2, head_dim=8, bias_attention_mode="math"
         )
     )
 

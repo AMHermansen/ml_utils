@@ -1,3 +1,4 @@
+import logging
 from typing import Literal
 
 import einops
@@ -6,7 +7,9 @@ from torch import nn
 from typing_extensions import override
 
 from ml_utils.components.attention import (
-    AttentionBiasModeEnum,
+    AttentionBiasMode,
+    bias_flash_attention,
+    math_bias_attention,
     select_bias_attention_function,
 )
 from ml_utils.components.base import BaseComponent
@@ -71,9 +74,9 @@ class TriangleAttention(BaseComponent):
         self._in_features = in_features
         self._config = config
 
-        self._bias_attention_mode: AttentionBiasModeEnum = config.bias_attention_mode
+        self._logger = logging.getLogger(self.__class__.__name__)
         self._bias_attention_function = select_bias_attention_function(
-            self._bias_attention_mode
+            config.bias_attention_mode, logger=self._logger
         )
 
         self._qkv_proj = nn.Linear(in_features, 3 * in_features, bias=config.use_bias)
@@ -114,14 +117,19 @@ class TriangleAttention(BaseComponent):
         return self._direction == "ending"
 
     @property
-    def attention_bias_mode(self) -> AttentionBiasModeEnum:
+    def attention_bias_mode(self) -> AttentionBiasMode:
         """Current attention bias backend."""
-        return self._bias_attention_mode
+        if self._bias_attention_function is bias_flash_attention:
+            return "triton"
+        if self._bias_attention_function is math_bias_attention:
+            return "math"
+        return "sdpa"
 
     @attention_bias_mode.setter
-    def attention_bias_mode(self, mode: AttentionBiasModeEnum) -> None:
-        self._bias_attention_mode = mode
-        self._bias_attention_function = select_bias_attention_function(mode)
+    def attention_bias_mode(self, mode: AttentionBiasMode | None) -> None:
+        self._bias_attention_function = select_bias_attention_function(
+            mode, logger=self._logger
+        )
 
     def forward(
         self,

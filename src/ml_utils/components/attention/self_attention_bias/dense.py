@@ -1,3 +1,4 @@
+import logging
 from functools import partial
 from typing import TYPE_CHECKING
 
@@ -7,7 +8,9 @@ from torch import nn
 from typing_extensions import override
 
 from ml_utils.components.attention import (
-    AttentionBiasModeEnum,
+    AttentionBiasMode,
+    bias_flash_attention,
+    math_bias_attention,
     select_bias_attention_function,
 )
 from ml_utils.components.attention.attention_config import BiasAttentionConfig
@@ -60,9 +63,9 @@ class SelfAttentionBias(BaseComponent):
         self._bias_features = bias_features
         self._config = config
 
-        self._bias_attention_mode = config.bias_attention_mode
+        self._logger = logging.getLogger(self.__class__.__name__)
         self._bias_attention_function = select_bias_attention_function(
-            self._bias_attention_mode
+            config.bias_attention_mode, logger=self._logger
         )
 
         total_head_dim = self._config.nheads * self._config.head_dim
@@ -107,7 +110,7 @@ class SelfAttentionBias(BaseComponent):
     def from_packed_module(  # pyright: ignore[reportIncompatibleMethodOverride]
         cls,
         packed_module: "PackedSelfAttentionBiasDense | PackedSelfAttentionBiasFull",
-        bias_attention_mode: AttentionBiasModeEnum = AttentionBiasModeEnum.sdpa,
+        bias_attention_mode: AttentionBiasMode = "sdpa",
     ) -> "SelfAttentionBias":
         """Construct a SelfAttentionBias from a packed sibling, copying weights.
 
@@ -153,14 +156,17 @@ class SelfAttentionBias(BaseComponent):
         return dense_module
 
     @property
-    def attention_bias_mode(self) -> AttentionBiasModeEnum:
-        return self._bias_attention_mode
+    def attention_bias_mode(self) -> AttentionBiasMode:
+        if self._bias_attention_function is bias_flash_attention:
+            return "triton"
+        if self._bias_attention_function is math_bias_attention:
+            return "math"
+        return "sdpa"
 
     @attention_bias_mode.setter
-    def attention_bias_mode(self, mode: AttentionBiasModeEnum) -> None:
-        self._bias_attention_mode = mode
+    def attention_bias_mode(self, mode: AttentionBiasMode | None) -> None:
         self._bias_attention_function = select_bias_attention_function(
-            self._bias_attention_mode
+            mode, logger=self._logger
         )
 
     @property

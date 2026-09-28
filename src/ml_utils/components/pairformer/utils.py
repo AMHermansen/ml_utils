@@ -5,7 +5,7 @@ from typing import Literal
 import torch as th
 from torch import nn
 
-from ml_utils.components.attention import AttentionBiasModeEnum
+from ml_utils.components.attention import AttentionBiasMode
 from ml_utils.components.attention.attention_config import BiasAttentionConfig
 from ml_utils.components.swiglu import SwiGLUMLPConfig
 from ml_utils.utils import exists
@@ -96,12 +96,16 @@ class TriangleAttentionConfig:
     Attributes:
         use_bias: Whether to include a bias term in the attention mechanism.
         num_heads: Number of attention heads to use.
-        bias_attention_mode: Mode for applying bias in attention.
+        bias_attention_mode: Mode for applying bias in attention. If None,
+            resolves via the `ML_UTILS_BIAS_ATTENTION_BACKEND` environment
+            variable, falling back to "triton" if that is also unset.
+            `ML_UTILS_BIAS_ATTENTION_BACKEND_OVERRIDE` always wins over this
+            field when set. See `select_bias_attention_function`.
     """
 
     use_bias: bool = False
     num_heads: int = 4
-    bias_attention_mode: AttentionBiasModeEnum = AttentionBiasModeEnum.triton
+    bias_attention_mode: AttentionBiasMode | None = None
 
 
 @dataclass

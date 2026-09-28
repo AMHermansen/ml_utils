@@ -4,10 +4,12 @@ There should generally be nothing of interest to import this module directly.
 Generally all aspects that would be of interest are re-exported to attention/__init__.py
 """
 
-from enum import StrEnum
-from typing import Protocol, cast
+import logging
+from typing import Final, Literal, Protocol, TypeAlias, cast, get_args
 
 import torch as th
+
+from ml_utils.env_backend import _resolve_backend
 
 from ._utils import FlashAttentionKWArgs
 from .sdpa_bias import sdpa_bias_attention
@@ -31,10 +33,22 @@ except ImportError:
     common_flash_attention_interface = torch_flash_attention_interface
 
 
-class AttentionBiasModeEnum(StrEnum):
-    math = "math"
-    triton = "triton"
-    sdpa = "sdpa"
+AttentionBiasMode: TypeAlias = Literal["math", "triton", "sdpa"]
+
+BIAS_ATTENTION_BACKEND_ENV_VAR: Final = "ML_UTILS_BIAS_ATTENTION_BACKEND"
+BIAS_ATTENTION_BACKEND_OVERRIDE_ENV_VAR: Final = (
+    "ML_UTILS_BIAS_ATTENTION_BACKEND_OVERRIDE"
+)
+
+
+def _parse_bias_attention_mode(raw_value: str) -> AttentionBiasMode:
+    """Validate a raw string against the supported bias attention modes."""
+    if raw_value not in get_args(AttentionBiasMode):
+        raise ValueError(
+            f"'{raw_value}' is not a valid bias attention mode; "
+            f"expected one of {get_args(AttentionBiasMode)}"
+        )
+    return cast("AttentionBiasMode", raw_value)
 
 
 class AttentionBiasFunctionInterface(Protocol):
@@ -50,37 +64,63 @@ class AttentionBiasFunctionInterface(Protocol):
 
 
 def select_bias_attention_function(
-    bias_attention_mode: AttentionBiasModeEnum,
+    bias_attention_mode: AttentionBiasMode | None,
+    default: AttentionBiasMode = "math",
+    logger: logging.Logger | None = None,
 ) -> AttentionBiasFunctionInterface:
     """Returns one of equivalent bias attention functions.
 
     Handler to select appropriate bias attention functions.
     Different implementations all have identical functional interfaces.
     Currently, 'math' and 'triton' implementations are supported.
-    Would like to get xformers supported, but currently it's incompatible with
-    flash-attn-4.
+
+    If `bias_attention_mode` is None, it resolves via the
+    `ML_UTILS_BIAS_ATTENTION_BACKEND` environment variable, falling back to
+    `default` if that is also unset. `ML_UTILS_BIAS_ATTENTION_BACKEND_OVERRIDE`
+    takes precedence over everything else, including an explicit
+    `bias_attention_mode`, when set. If `logger` is given and an environment
+    variable determines the result, that is logged at INFO level once per
+    distinct value - repeated calls with the same outcome do not log again.
 
     Args:
-        bias_attention_mode: Mode used to select the bias attention function.
-            'math', 'triton', or 'sdpa' are supported methods.
+        bias_attention_mode: Mode used to select the bias attention function, or
+            None to resolve one from the environment. 'math', 'triton', or
+            'sdpa' are supported methods.
+        default: Mode used when `bias_attention_mode` is None and
+            `ML_UTILS_BIAS_ATTENTION_BACKEND` is unset.
+        logger: Logger to report environment-variable-driven resolutions to.
+            No logging happens if omitted.
 
     Returns:
         A bias attention function with the same functional interface as
         bias_flash_attention.
+
+    Raises:
+        ValueError: An environment variable names an unsupported mode.
     """
-    if bias_attention_mode == AttentionBiasModeEnum.triton:
+    resolved_mode = _resolve_backend(
+        bias_attention_mode,
+        _parse_bias_attention_mode,
+        BIAS_ATTENTION_BACKEND_ENV_VAR,
+        BIAS_ATTENTION_BACKEND_OVERRIDE_ENV_VAR,
+        default,
+        logger=logger,
+    )
+    if resolved_mode == "triton":
         return bias_flash_attention
-    if bias_attention_mode == AttentionBiasModeEnum.math:
+    if resolved_mode == "math":
         return math_bias_attention
-    if bias_attention_mode == AttentionBiasModeEnum.sdpa:
+    if resolved_mode == "sdpa":
         # th.compiler.disable's overloaded stub makes the decorated function's
         # inferred type wider than a plain callable; it is one at runtime.
         return cast("AttentionBiasFunctionInterface", sdpa_bias_attention)
-    raise ValueError(f"Invalid bias attention mode: {bias_attention_mode}. ")
+    raise ValueError(f"Invalid bias attention mode: {resolved_mode}. ")
 
 
 __all__ = [
-    "AttentionBiasModeEnum",
+    "BIAS_ATTENTION_BACKEND_ENV_VAR",
+    "BIAS_ATTENTION_BACKEND_OVERRIDE_ENV_VAR",
+    "AttentionBiasMode",
     "FlashAttentionKWArgs",
     "bias_flash_attention",
     "common_flash_attention_interface",

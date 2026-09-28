@@ -1,6 +1,6 @@
 import logging
 from dataclasses import dataclass
-from typing import Literal, Protocol, TypeAlias
+from typing import Final, Literal, Protocol, TypeAlias, cast, get_args
 
 import jaxtyping as jt
 import torch as th
@@ -9,11 +9,27 @@ from typing_extensions import override
 
 from ml_utils.components.base import BaseComponent
 from ml_utils.components.wrapper.base import PackedAdapter
+from ml_utils.env_backend import _resolve_backend
 from ml_utils.utils import default
 
 from ._triton_swiglu import math_swiglu, triton_swiglu
 
 SwiGLUBackends: TypeAlias = Literal["math", "triton"]
+
+SWIGLU_BACKEND_ENV_VAR: Final = "ML_UTILS_SWIGLU_BACKEND"
+SWIGLU_BACKEND_OVERRIDE_ENV_VAR: Final = "ML_UTILS_SWIGLU_BACKEND_OVERRIDE"
+
+_module_logger = logging.getLogger(__name__)
+
+
+def _parse_swiglu_backend(raw_value: str) -> SwiGLUBackends:
+    """Validate a raw string against the supported SwiGLU backends."""
+    if raw_value not in get_args(SwiGLUBackends):
+        raise ValueError(
+            f"'{raw_value}' is not a valid SwiGLU backend; "
+            f"expected one of {get_args(SwiGLUBackends)}"
+        )
+    return cast("SwiGLUBackends", raw_value)
 
 
 class SwishInterface(Protocol):
@@ -25,12 +41,48 @@ class SwishInterface(Protocol):
     ) -> jt.Float[th.Tensor, "... in_features // 2"]: ...
 
 
-def select_swiglu_function(backend: SwiGLUBackends) -> SwishInterface:
-    if backend == "math":
+def select_swiglu_function(
+    backend: SwiGLUBackends | None,
+    default: SwiGLUBackends = "math",
+    logger: logging.Logger | None = None,
+) -> SwishInterface:
+    """Returns the SwiGLU implementation for a backend.
+
+    If `backend` is None, it resolves via the `ML_UTILS_SWIGLU_BACKEND`
+    environment variable, falling back to `default` if that is also unset.
+    `ML_UTILS_SWIGLU_BACKEND_OVERRIDE` takes precedence over everything else,
+    including an explicit `backend`, when set. If `logger` is given and an
+    environment variable determines the result, that is logged at INFO level
+    once per distinct value - repeated calls with the same outcome do not log
+    again.
+
+    Args:
+        backend: SwiGLU backend to use, or None to resolve one from the
+            environment.
+        default: Backend used when `backend` is None and
+            `ML_UTILS_SWIGLU_BACKEND` is unset.
+        logger: Logger to report environment-variable-driven resolutions to.
+            No logging happens if omitted.
+
+    Returns:
+        The SwiGLU implementation matching the resolved backend.
+
+    Raises:
+        ValueError: An environment variable names an unsupported backend.
+    """
+    resolved_backend = _resolve_backend(
+        backend,
+        _parse_swiglu_backend,
+        SWIGLU_BACKEND_ENV_VAR,
+        SWIGLU_BACKEND_OVERRIDE_ENV_VAR,
+        default,
+        logger=logger,
+    )
+    if resolved_backend == "math":
         return math_swiglu
-    if backend == "triton":
+    if resolved_backend == "triton":
         return triton_swiglu
-    raise ValueError(f"Unknown SwiGLU mode: {backend}")
+    raise ValueError(f"Unknown SwiGLU mode: {resolved_backend}")
 
 
 def swish_gated_linear_unit(
@@ -38,7 +90,7 @@ def swish_gated_linear_unit(
     inner_factor: float = 1.0,
     outer_factor: float = 1.0,
     *,
-    backend: SwiGLUBackends = "math",
+    backend: SwiGLUBackends | None = None,
 ):
     """SwiGLU activation function.
 
@@ -55,12 +107,17 @@ def swish_gated_linear_unit(
         outer_factor: Scaling factor applied outside silu. Defaults to 1.0.
 
     Keyword Args:
-        backend: SwiGLU backend. Defaults to "math".
+        backend: SwiGLU backend. If None, resolves via the
+            `ML_UTILS_SWIGLU_BACKEND` environment variable, falling back to
+            "math" if that is also unset. `ML_UTILS_SWIGLU_BACKEND_OVERRIDE`
+            always wins over this argument when set.
 
     Returns:
         Output tensor of shape (..., in_features // 2)
     """
-    return select_swiglu_function(backend)(tensor, inner_factor, outer_factor)
+    return select_swiglu_function(backend, default="math", logger=_module_logger)(
+        tensor, inner_factor, outer_factor
+    )
 
 
 class SwiGLU(nn.Module):
@@ -76,13 +133,17 @@ class SwiGLU(nn.Module):
         backend: SwiGLU backend to use.
             If math uses a naive mathematical implementation in pytorch.
             If triton uses a fused triton kernel.
+            If None, resolves via the `ML_UTILS_SWIGLU_BACKEND` environment
+            variable, falling back to "triton" if that is also unset.
+            `ML_UTILS_SWIGLU_BACKEND_OVERRIDE` always wins over this argument
+            when set.
     """
 
     def __init__(
         self,
         mode: Literal["swish", "mp", "gelu", "silu"] = "swish",
         *,
-        backend: SwiGLUBackends = "triton",
+        backend: SwiGLUBackends | None = None,
     ):
         """SwiGLU activation.
 
@@ -96,14 +157,16 @@ class SwiGLU(nn.Module):
             backend: SwiGLU backend to use.
                 If math uses a naive mathematical implementation in pytorch.
                 If triton uses a fused triton kernel.
+                If None, resolves via the `ML_UTILS_SWIGLU_BACKEND` environment
+                variable, falling back to "math" if that is also unset.
+                `ML_UTILS_SWIGLU_BACKEND_OVERRIDE` always wins over this
+                argument when set.
         """
         super().__init__()
 
-        self._swiglu_backend: SwiGLUBackends = backend
-        self._swiglu_function = select_swiglu_function(backend)
-
         self._logger = logging.getLogger(self.__class__.__name__)
         self._has_warned_cpu = False
+        self._swiglu_function = select_swiglu_function(backend, logger=self._logger)
 
         if mode in {"swish", "silu"}:
             self.inner_factor, self.outer_factor = 1.0, 1.0
@@ -118,27 +181,25 @@ class SwiGLU(nn.Module):
 
     @property
     def swiglu_backend(self) -> SwiGLUBackends:
-        return self._swiglu_backend
+        return "triton" if self._swiglu_function is triton_swiglu else "math"
 
     @swiglu_backend.setter
-    def swiglu_backend(self, backend: SwiGLUBackends) -> None:
-        self._swiglu_backend = backend
-        self._swiglu_function = select_swiglu_function(backend)
+    def swiglu_backend(self, backend: SwiGLUBackends | None) -> None:
+        self._swiglu_function = select_swiglu_function(backend, logger=self._logger)
 
     def forward(
         self, tensor: jt.Float[th.Tensor, "... in_features"]
     ) -> jt.Float[th.Tensor, "... (in_features//2)"]:  # noqa: F821
-        active_backend = self._swiglu_backend
-        if tensor.device == th.device("cpu") and self._swiglu_backend == "triton":
+        active_function = self._swiglu_function
+        if tensor.device == th.device("cpu") and active_function is triton_swiglu:
             if not self._has_warned_cpu:
                 self._logger.warning(
                     "Impossible to use tensors on cpu, while using swiglu-triton backend, switching to math-backend."
                 )
                 self._has_warned_cpu = True
-            active_backend = "math"
-        swiglu_func = select_swiglu_function(active_backend)
+            active_function = math_swiglu
 
-        return swiglu_func(
+        return active_function(
             tensor,
             inner_factor=self.inner_factor,
             outer_factor=self.outer_factor,
@@ -156,12 +217,15 @@ class SwiGLUMLPConfig:
             If "swish"/"silu", uses standard SwiGLU.
             If "mp", uses the Magnitude-Preserving SwiGLU variant from EDM2.
             If "gelu", uses the GeLU approximation using swish.
-        backend: SwiGLU backend to use.
+        backend: SwiGLU backend to use. If None, resolves via the
+            `ML_UTILS_SWIGLU_BACKEND` environment variable, falling back to
+            "triton" if that is also unset. `ML_UTILS_SWIGLU_BACKEND_OVERRIDE`
+            always wins over this field when set. See `select_swiglu_function`.
     """
 
     upscale_factor: float = 2.0
     mode: Literal["swish", "mp", "gelu", "silu"] = "swish"
-    backend: SwiGLUBackends = "triton"
+    backend: SwiGLUBackends | None = None
 
 
 class SwiGLUMLP(BaseComponent):
@@ -250,7 +314,7 @@ class SwiGLUMLP(BaseComponent):
         return self._activation.swiglu_backend
 
     @swiglu_backend.setter
-    def swiglu_backend(self, backend: SwiGLUBackends) -> None:
+    def swiglu_backend(self, backend: SwiGLUBackends | None) -> None:
         self._activation.swiglu_backend = backend
 
     def forward(
@@ -305,9 +369,7 @@ class PackedSwiGLUMLP(PackedAdapter):
             TypeError: If `dense_module` is not a `SwiGLUMLP`.
         """
         if not isinstance(dense_module, SwiGLUMLP):
-            raise TypeError(
-                f"Expected a SwiGLUMLP, got {type(dense_module).__name__}."
-            )
+            raise TypeError(f"Expected a SwiGLUMLP, got {type(dense_module).__name__}.")
         config = SwiGLUMLPConfig(
             upscale_factor=dense_module._hidden_dimension / dense_module.in_features,
             mode=dense_module._mode,
@@ -333,6 +395,6 @@ class PackedSwiGLUMLP(PackedAdapter):
         return self.wrapped_component.swiglu_backend
 
     @swiglu_backend.setter
-    def swiglu_backend(self, backend: SwiGLUBackends) -> None:
+    def swiglu_backend(self, backend: SwiGLUBackends | None) -> None:
         assert isinstance(self.wrapped_component, SwiGLUMLP)
         self.wrapped_component.swiglu_backend = backend
