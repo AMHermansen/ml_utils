@@ -24,6 +24,8 @@ class SnakemakeConfirmFinish(Callback):
     """A callback to confirm the completion of a training run in Snakemake.
 
     This callback is used to signal that the training process has finished successfully.
+    This callback should only be used in Snakemake workflows in conjunction with
+    LightningCLI.
     """
 
     def __init__(
