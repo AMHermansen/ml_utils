@@ -120,6 +120,7 @@ class PairFormerBlockConfig:
         single_mlp_config: Configuration for the MLP applied to single features.
         norm_type: Type of normalization to use. Options are "layer", "rms", or None.
             This defines the norm layers to using before MLPs and Single attention.
+        use_layer_scale: Whether to apply layer scaling to sub-components.
         dropout_probability: Dropout probability to apply after each operation.
         compile_modules: Deprecated, no longer used - setting this raises a
             `DeprecationWarning`. Compile the entire model externally instead.
@@ -138,6 +139,7 @@ class PairFormerBlockConfig:
     single_mlp_config: SwiGLUMLPConfig = field(default_factory=SwiGLUMLPConfig)
 
     norm_type: Literal["layer", "rms"] | None = "rms"
+    use_layer_scale: bool = False
     dropout_probability: float = 0.25
     # Deprecated
     compile_modules: bool = False

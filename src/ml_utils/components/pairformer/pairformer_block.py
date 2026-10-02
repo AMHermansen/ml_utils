@@ -45,7 +45,10 @@ class PairFormerBlock(nn.Module):
         self._pair_features = pair_features
         self._config = config
 
-        residual_cfg = ResidualConfig(norm_name=config.norm_type)
+        residual_cfg = ResidualConfig(
+            norm_name=config.norm_type,
+            use_layer_scale=config.use_layer_scale,
+        )
 
         self.triangle_multiplication_outgoing = Residual(
             TriangleMultiplication(
