@@ -116,7 +116,7 @@ class SlicedEppsPulley(DistributionRegularizer):
         num_slices: int = 256,
     ) -> SlicedEppsPulley:
         """Multivariate Laplace target `Lap(0, scale*I)`, per KerJEPA
-        Appendix B (arxiv 2512.19605).
+        Appendix C (arxiv 2512.19605).
 
         Args:
             in_features: Embedding dimensionality.
