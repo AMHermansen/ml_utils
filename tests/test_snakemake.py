@@ -25,6 +25,7 @@ from ml_utils.snakemake import (
     add_early_stopping_command,
     add_learning_rate_monitor_command,
     add_snakemake_confirm_callback_command,
+    add_training_health_monitor_command,
     add_wandb_and_csv_logger_command,
     add_wandb_csv_logger_command,
     add_wandb_logger_command,
@@ -203,3 +204,14 @@ def test_early_stopping_command_formats_arbitrary_params(
     )
     assert callback.init_args.monitor == monitor
     assert callback.init_args.patience == patience
+
+
+def test_training_health_monitor_command_round_trips() -> None:
+    callback = _first_callback(
+        add_training_health_monitor_command(
+            activation_modules=["encoder", "head"], group_depth=3
+        )
+    )
+    assert callback.class_path.endswith("TrainingHealthMonitor")
+    assert list(callback.init_args.activation_modules) == ["encoder", "head"]
+    assert callback.init_args.group_depth == 3

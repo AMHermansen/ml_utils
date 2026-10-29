@@ -1,8 +1,9 @@
 """Module containing functionality to help with Snakemake workflows."""
 
 import inspect
+import json
 import warnings
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -15,6 +16,8 @@ from lightning.pytorch.callbacks import (
 )
 from lightning.pytorch.loggers import CSVLogger, WandbLogger
 from typing_extensions import override
+
+from ml_utils.callbacks.training_health import TrainingHealthMonitor
 
 if TYPE_CHECKING:
     import lightning.pytorch as pl
@@ -83,7 +86,12 @@ def process_additional_params(prefix: str, **kwargs) -> list[str]:
     """
     params = []
     for key, value in kwargs.items():
-        value_str = f'"{value}"' if isinstance(value, str) else str(value)
+        if isinstance(value, str):
+            value_str = f'"{value}"'
+        elif isinstance(value, (list, tuple)):
+            value_str = f"'{json.dumps(list(value), separators=(',', ':'))}'"
+        else:
+            value_str = str(value)
         params.append(f"--{prefix}.{key}={value_str}")
     return params
 
@@ -263,6 +271,32 @@ def add_learning_rate_monitor_command(
         LearningRateMonitor,
         True,
         logging_interval=logging_interval,
+        **kwargs,
+    )
+
+
+def add_training_health_monitor_command(
+    activation_modules: Sequence[str] = (),
+    **kwargs,
+) -> str:
+    """Builds a Snakemake command string adding a TrainingHealthMonitor callback.
+
+    Args:
+        activation_modules: Dotted submodule names whose output magnitudes are logged.
+        **kwargs: Extra keyword arguments passed to the TrainingHealthMonitor callback.
+
+    Returns:
+        A command string to be used in a Snakemake workflow for adding the
+        TrainingHealthMonitor callback.
+
+    See Also:
+        ml_utils.callbacks.TrainingHealthMonitor
+    """
+    return build_class_command(
+        "trainer.callbacks",
+        TrainingHealthMonitor,
+        True,
+        activation_modules=list(activation_modules),
         **kwargs,
     )
 
