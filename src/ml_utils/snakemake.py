@@ -12,11 +12,11 @@ from lightning.pytorch.callbacks import (
     Callback,
     EarlyStopping,
     LearningRateMonitor,
-    ModelCheckpoint,
 )
 from lightning.pytorch.loggers import CSVLogger, WandbLogger
 from typing_extensions import override
 
+from ml_utils.callbacks.rolling_last_checkpoint import RollingLastModelCheckpoint
 from ml_utils.callbacks.training_health import TrainingHealthMonitor
 
 if TYPE_CHECKING:
@@ -177,10 +177,10 @@ def add_checkpoint_command(
     mode: str = "min",
     filename: str = "{epoch:02d}",
     save_top_k: int = 3,
-    save_last: str = "true",
+    save_last: bool = True,
     **kwargs,
 ) -> str:
-    """Builds a Snakemake command string adding a ModelCheckpoint callback.
+    """Builds a Snakemake command string adding a RollingLastModelCheckpoint callback.
 
     Args:
         dir_path: The directory path where checkpoints will be saved.
@@ -188,18 +188,20 @@ def add_checkpoint_command(
         mode: The mode for monitoring ('min' or 'max').
         filename: The filename template for saved checkpoints.
         save_top_k: The number of top checkpoints to save.
-        **kwargs: Additional keyword arguments passed to the ModelCheckpoint callback.
+        save_last: If True, ``last.ckpt`` is rewritten at every validation, whether or
+            not the monitored metric improved.
+        **kwargs: Additional keyword arguments passed to the callback.
 
     Returns:
         A command string to be used in a Snakemake workflow for adding the
-        ModelCheckpoint callback
+        RollingLastModelCheckpoint callback
 
     See Also:
-        lightning.pytorch.callbacks.ModelCheckpoint
+        ml_utils.callbacks.RollingLastModelCheckpoint
     """
     return build_class_command(
         "trainer.callbacks",
-        ModelCheckpoint,
+        RollingLastModelCheckpoint,
         True,
         dirpath=dir_path,
         monitor=monitor,
