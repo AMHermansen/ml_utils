@@ -13,6 +13,7 @@ from ml_utils.components.attention import (
     PackedCrossAttention,
     SelfAttentionConfig,
 )
+from ml_utils.components.attention.rotary import apply_rotary_embedding
 from ml_utils.components.base import PackedBaseComponent
 from tests.helpers import MILD_TOLERANCE, float_tensors
 
@@ -257,3 +258,53 @@ def test_packed_cross_attention_keyword_call_matches_positional_call():
     )
 
     th.testing.assert_close(out_positional, out_keyword)
+
+
+# Rotary position embeddings ----------------------------------------------------
+
+
+def test_rotary_is_disabled_by_default() -> None:
+    assert SelfAttentionConfig().rope_base is None
+
+
+def test_rotary_leaves_position_zero_unchanged() -> None:
+    x = th.randn(5, 2, 16)
+    rotated = apply_rotary_embedding(x, th.zeros(5, dtype=th.long), base=10000.0)
+    assert th.allclose(rotated, x)
+
+
+@given(shift=st.integers(min_value=0, max_value=50))
+def test_rotary_scores_depend_only_on_relative_position(shift: int) -> None:
+    th.manual_seed(0)
+    query = th.randn(1, 1, 32)
+    key = th.randn(1, 1, 32)
+
+    def score(query_position: int, key_position: int) -> th.Tensor:
+        rotated_query = apply_rotary_embedding(
+            query, th.tensor([query_position]), base=10000.0
+        )
+        rotated_key = apply_rotary_embedding(
+            key, th.tensor([key_position]), base=10000.0
+        )
+        return (rotated_query * rotated_key).sum()
+
+    assert th.allclose(score(7, 3), score(7 + shift, 3 + shift), atol=1e-4)
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="requires cuda")
+def test_rotary_makes_self_attention_position_dependent() -> None:
+    th.manual_seed(0)
+    plain = PackedSelfAttention(64, SelfAttentionConfig(nheads=2)).cuda().eval()
+    rotary = PackedSelfAttention(64, SelfAttentionConfig(nheads=2, rope_base=10000.0))
+    rotary = rotary.cuda().eval()
+    rotary.load_state_dict(plain.state_dict())
+    x = th.randn(6, 64, device="cuda", dtype=th.bfloat16)
+    cu_seqlens = th.tensor([0, 6], dtype=th.int32, device="cuda")
+    permutation = th.tensor([3, 1, 0, 5, 4, 2], device="cuda")
+    with th.no_grad(), th.autocast("cuda", dtype=th.bfloat16):
+        plain_out = plain(x, cu_seqlens, 6)
+        plain_permuted = plain(x[permutation], cu_seqlens, 6)
+        rotary_out = rotary(x, cu_seqlens, 6)
+        rotary_permuted = rotary(x[permutation], cu_seqlens, 6)
+    assert th.allclose(plain_out[permutation], plain_permuted, atol=2e-2)
+    assert not th.allclose(rotary_out[permutation], rotary_permuted, atol=2e-2)

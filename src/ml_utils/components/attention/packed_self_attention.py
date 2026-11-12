@@ -8,6 +8,7 @@ from typing_extensions import override
 
 from ml_utils.components.base import PackedBaseComponent
 from ml_utils.torch_utils.misc import is_increasing_sequence
+from ml_utils.torch_utils.packing import get_packed_position_ids
 from ml_utils.torch_utils.types import (
     CulensTensor,
     PackedMHATensor,
@@ -29,6 +30,7 @@ from ._utils import (
 from .attention_config import SelfAttentionConfig
 from .qk_norm import QKNorm
 from .qkv_linear import QKVLinear
+from .rotary import apply_rotary_embedding
 
 
 class PackedSelfAttention(PackedBaseComponent):
@@ -78,6 +80,7 @@ class PackedSelfAttention(PackedBaseComponent):
             dropout_p=0.0,  # No dropout during evaluation
         )
         self._use_flash_attention = config.use_flash_attention
+        self._rope_base = config.rope_base
         self._convert_to_headed_and_merged_layout = partial(
             convert_to_headed_and_qkvmerged_layout,
             nheads=config.nheads,
@@ -135,7 +138,10 @@ class PackedSelfAttention(PackedBaseComponent):
             if self.training
             else self._eval_flash_attention_kwargs
         )
-        qkv = self._extract_qkv(x)
+        position_ids = (
+            None if self._rope_base is None else get_packed_position_ids(cu_seqlens)
+        )
+        qkv = self._extract_qkv(x, position_ids)
 
         out = self._attention_function(
             qkv,
@@ -146,7 +152,9 @@ class PackedSelfAttention(PackedBaseComponent):
         out = self._convert_from_headed_layout(out)
         return self._out_proj(out)
 
-    def _extract_qkv(self, x: PackedTensor) -> PackedMHATensor | PackedQKVTensor:
+    def _extract_qkv(
+        self, x: PackedTensor, position_ids: th.Tensor | None = None
+    ) -> PackedMHATensor | PackedQKVTensor:
         if self._qkv_proj.split_qkv:
             # Separate projections for Q, K, V
             q, k, v = self._qkv_proj(x)
@@ -166,7 +174,21 @@ class PackedSelfAttention(PackedBaseComponent):
                 q = q.to(x.dtype)
                 k = k.to(x.dtype)
                 qkv = q, k, v
+        if position_ids is not None:
+            qkv = self._rotate_query_and_key(qkv, position_ids)
         return qkv  # type: ignore
+
+    def _rotate_query_and_key(
+        self, qkv: PackedMHATensor | PackedQKVTensor, position_ids: th.Tensor
+    ) -> tuple[th.Tensor, th.Tensor, th.Tensor]:
+        """Apply rotary embeddings to the queries and keys of a qkv in either layout."""
+        assert self._rope_base is not None
+        query, key, value = qkv if isinstance(qkv, tuple) else th.unbind(qkv, dim=1)
+        return (
+            apply_rotary_embedding(query, position_ids, self._rope_base),
+            apply_rotary_embedding(key, position_ids, self._rope_base),
+            value,
+        )
 
     @override
     def reset_parameters(

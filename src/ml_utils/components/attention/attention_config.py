@@ -17,6 +17,9 @@ class SelfAttentionConfig:
         qkv_bias: Whether to include bias in the QKV linear layer.
         flash_attention_kwargs: Additional keyword arguments for flash attention.
         use_flash_attention: Whether to use flash attention or standard attention.
+        rope_base: Frequency base of rotary position embeddings applied to queries and
+            keys, with positions counted within each packed sequence. None disables
+            rotary embeddings.
     """
 
     nheads: int = 8
@@ -27,6 +30,7 @@ class SelfAttentionConfig:
         default_factory=FlashAttentionKWArgs
     )
     use_flash_attention: bool = True
+    rope_base: float | None = None
 
 
 @dataclass(frozen=True)
