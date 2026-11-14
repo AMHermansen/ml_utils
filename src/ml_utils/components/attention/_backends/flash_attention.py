@@ -70,12 +70,14 @@ def common_flash_attention_interface(
         cu_seqlens_k = cu_seqlens_k.to(th.int32)
 
     # Directly call flash_attn_impl with the provided arguments.
+    # Keyword arguments: flash-attn-4's positional order after (q, k, v) is not
+    # (cu_seqlens_q, cu_seqlens_k, max_seqlen_q, max_seqlen_k).
     return flash_attn_varlen_func(
         *convert_qkv_to_tuple(qkv),
-        cu_seqlens_q,
-        cu_seqlens_k,
-        max_seqlen_q,
-        max_seqlen_k,
+        cu_seqlens_q=cu_seqlens_q,
+        cu_seqlens_k=cu_seqlens_k,
+        max_seqlen_q=max_seqlen_q,
+        max_seqlen_k=max_seqlen_k,
         softmax_scale=flash_attn_kwargs.softmax_scale,
         causal=flash_attn_kwargs.causal,
         window_size=flash_attn_kwargs.window_size,

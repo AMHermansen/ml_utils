@@ -77,7 +77,9 @@ def torch_flash_attention_interface(
             "Instead set not causal, and choose window manually."
         )
     # varlen_attn has no CPU kernel in this PyTorch version, so this "fallback"
-    # only actually works on CUDA tensors.
+    # only actually works on CUDA tensors. window_size is (left, right) and
+    # varlen_attn selects the causal kernel only for (-1, 0): unlimited left
+    # context, no right context.
     return varlen_attn(
         *convert_qkv_to_tuple(qkv),
         cu_seqlens_q,
@@ -85,5 +87,5 @@ def torch_flash_attention_interface(
         max_seqlen_q,
         max_seqlen_k,
         scale=flash_attn_kwargs.softmax_scale,
-        window_size=(0, -1) if flash_attn_kwargs.causal else (-1, -1),
+        window_size=(-1, 0) if flash_attn_kwargs.causal else (-1, -1),
     ).to(original_qkv_type)
